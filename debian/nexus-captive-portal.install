@@ -3,6 +3,9 @@ captive-portal/etc/comitup.conf usr/share/nexus
 captive-portal/etc/dns-hotspot.conf usr/share/nexus
 captive-portal/templates/* usr/share/nexus/comitup-templates
 captive-portal/lib/nexus-portal usr/lib/nexus-captive-portal
+# comitup.service runs comitup through this (comitup.service.d drop-in).
+captive-portal/lib/nexus-comitup usr/lib/nexus-captive-portal
+captive-portal/systemd/comitup.service.d usr/lib/systemd/system
 captive-portal/lib/nexus-initpw usr/lib/nexus-captive-portal
 captive-portal/lib/nexus-wifi-button usr/lib/nexus-captive-portal
 captive-portal/systemd/comitup-web.service.d usr/lib/systemd/system

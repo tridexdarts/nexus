@@ -79,26 +79,73 @@ textarea:focus { outline: 2px solid var(--brand); outline-offset: -1px; border-c
 .who a:hover { color: var(--foreground); }
 #result { margin-top: 0; }  /* the card above already leaves 20px */
 
-/* Autodarts card */
-.ad-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* Autoscoring table: one row per program — name | status | main button,
+   then the row's other actions and, where needed, a sentence of explanation. */
 .pill {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 4px 12px; border-radius: 999px;
-  font-size: .8rem; font-weight: 600; letter-spacing: .04em;
+  font-size: .8rem; font-weight: 600; letter-spacing: .04em; white-space: nowrap;
   background: var(--muted); color: var(--muted-foreground);
 }
 .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .pill[data-state="on"] { color: #22c55e; background: rgba(34, 197, 94, .12); }
 .pill[data-state="warn"] { color: #f59e0b; background: rgba(245, 158, 11, .12); }
 .pill[data-state="err"] { color: #ff6b74; background: rgba(224, 32, 45, .15); }
-.ad-meta { color: var(--muted-foreground); font-size: .85rem; }
-.ad-text { margin: 14px 0 16px; }
-.ad-text a { color: var(--foreground); }
-.ad-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
-.ad-buttons:empty { display: none; }
-.ad-logs { display: inline-block; margin-top: 14px; font-size: .85rem; color: var(--muted-foreground); }
-.ad-logs:hover { color: var(--foreground); }
-.ad-logs[hidden] { display: none; }
+
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px 16px;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.app:last-child { border-bottom: 0; }
+.app-head {
+  padding-top: 10px; padding-bottom: 10px;
+  font-size: 11px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.app-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.app-name strong { font-size: 1.05rem; line-height: 1.5; overflow-wrap: anywhere; }
+.app-name span { color: var(--muted-foreground); font-size: .85rem; }
+/* The status is a dot at the right end of the name's line: green = running,
+   grey = stopped or not installed, amber = needs attention, red = failed. */
+.app-status { display: flex; align-items: center; height: calc(1.05rem * 1.5); }
+.state-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted-foreground); }
+.state-dot[data-state="on"] { background: #22c55e; box-shadow: 0 0 0 4px rgba(34, 197, 94, .15); }
+.state-dot[data-state="warn"] { background: #f59e0b; }
+.state-dot[data-state="err"] { background: var(--brand); }
+/* The main button has its own line, so it sits in the same place whether it
+   reads "Starten / Immer automatisch starten" or "Stoppen / Öffnen". */
+.app-main, .app-more, .app-text { grid-column: 1 / -1; }
+.app-main { display: flex; justify-content: flex-start; }
+.app-main:empty { display: none; }
+.app-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
+.app-text { margin: 0; color: var(--muted-foreground); }
+.app-text a { color: var(--foreground); }
+
+/* Split button: two halves of one button, only the right one carries the slant. */
+.split { display: inline-flex; gap: 2px; }
+.split > :first-child { clip-path: none; padding: 0 18px; }
+.split > :last-child { padding-left: 16px; }
+
+/* The less used actions of a row: plain text links. */
+button.link {
+  height: auto; padding: 4px 0; clip-path: none; background: none;
+  color: var(--muted-foreground);
+  font-size: .85rem; font-weight: 500; letter-spacing: 0; text-transform: none; text-decoration: underline;
+}
+button.link:hover { background: none; color: var(--foreground); }
+button.link:disabled { background: none; opacity: .5; }
+
+@media (max-width: 520px) {
+  /* Narrow screens: the split button takes the full width. */
+  .split { display: flex; width: 100%; }
+  .split > * { height: auto; min-height: 48px; padding-top: 8px; padding-bottom: 8px; line-height: 1.2; text-align: left; }
+  .split > :last-child { flex: 1; justify-content: flex-start; }
+}
+
 button.secondary { background: #fff; color: var(--background); }
 button.secondary:hover { background: rgba(255, 255, 255, .85); }
 button.secondary:disabled { background: var(--muted); color: var(--muted-foreground); }

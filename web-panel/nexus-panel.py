@@ -22,9 +22,9 @@ preflight that this server never answers)
   GET  /api/actions       [{id, title, description, confirm}] — no commands
   POST /api/run/<id>      runs a predefined action as root
   POST /api/exec          {"command"} runs it as nexus-software
-  GET  /api/autodarts     Autodarts status (nexus-autodarts.service)
-  GET  /api/autodarts/logs  last lines of its service log
-  POST /api/autodarts/<op>  start|stop|restart|enable|disable|remove-app-service
+  GET  /api/apps          the scoring programs in apps.json with their state
+  GET  /api/apps/<id>/logs   last lines of the program's service log
+  POST /api/apps/<id>/<op>   start|stop|restart|enable|disable|remove-app-service
                           (JSON), update (streamed)
   GET  /api/board         {"ring", "cameras"} from nexus-board
   POST /api/board/ring    {"on": bool} switches the LED ring
@@ -43,7 +43,9 @@ import json
 import mimetypes
 import os
 import pwd
+import re
 import secrets
+import shlex
 import signal
 import socket
 import subprocess
@@ -177,16 +179,46 @@ def software_popen_args():
     }
 
 
-# -- Autodarts --------------------------------------------------------------
+# -- Scoring software (Autodarts, …) -------------------------------------------
 #
-# The official installer, pasted into the command box, puts Autodarts into
-# ~/.local of nexus-software and sets up no service. nexus-autodarts.service
-# (installed next to this panel) runs `autodarts run` as nexus-software.
+# Every program the panel controls is one entry in apps.json, and all of them
+# are handled alike: installed by its own installer pasted into the command
+# box (into the home of nexus-software, no service), run by a system unit
+# shipped next to this panel (User=nexus-software), started, stopped and
+# enabled here. Adding another scoring program is a new entry plus its unit.
+#
+#   id, name      key in the URLs, name on the page
+#   unit          the system unit that runs it
+#   binary        exists = installed (also the unit's ConditionPathExists)
+#   version       arguments that make the binary print its version (optional)
+#   port          its own web page, linked while it runs (optional)
+#   update        shell command run as nexus-software (optional)
+#   update_hide   output lines containing this text are dropped (optional)
+#   user_unit     a user unit the program itself can set up; while it exists
+#                 the panel does not start a second copy (optional)
+#   install_note, install_url, install_text   shown while it is not installed:
+#                 why the user installs it, and where the command is (optional)
+
+APP_REQUIRED = ("id", "name", "unit", "binary")
+APP_PUBLIC = ("id", "name", "port", "install_note", "install_url", "install_text")
 
 _version_cache = {}
 
-AD_UNIT = "nexus-autodarts.service"
-AD_BINARY = f"/home/{SOFTWARE_USER}/.local/bin/autodarts"   # fixed by the unit's ExecStart
+
+def load_apps(path):
+    with open(path, encoding="utf-8") as f:
+        entries = json.load(f)
+    apps = {}
+    for a in entries:
+        for key in APP_REQUIRED:
+            if not isinstance(a.get(key), str) or not a[key]:
+                raise ValueError(f"app entry without {key!r}")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", a["id"]):
+            raise ValueError(f"bad app id {a['id']!r}")
+        if not re.fullmatch(r"[A-Za-z0-9@_.:-]+\.service", a["unit"]):
+            raise ValueError(f"bad unit {a['unit']!r}")
+        apps[a["id"]] = a
+    return apps
 
 
 def systemctl(*args):
@@ -194,22 +226,26 @@ def systemctl(*args):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
-def app_service_file():
-    """The user unit Autodarts' own Service section writes, if any."""
+def app_service_file(app):
+    """The user unit the program's own setup writes, if any."""
+    if not app.get("user_unit"):
+        return None
     home = pwd.getpwnam(SOFTWARE_USER).pw_dir
-    path = f"{home}/.config/systemd/user/autodarts.service"
+    path = f"{home}/.config/systemd/user/{app['user_unit']}"
     return path if os.path.exists(path) else None
 
 
-def ad_version():
-    path = AD_BINARY
+def app_version(app):
+    path = app["binary"]
+    if not app.get("version"):
+        return None
     try:
         key = (path, os.stat(path).st_mtime)
     except OSError:
         return None
     if key not in _version_cache:
         try:
-            r = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+            r = subprocess.run([path, *app["version"]], stdin=subprocess.DEVNULL, capture_output=True,
                                text=True, timeout=15, **software_popen_args())
             lines = (r.stdout or r.stderr).strip().splitlines()
             _version_cache[key] = lines[0][:80] if lines else "?"
@@ -218,33 +254,35 @@ def ad_version():
     return _version_cache[key]
 
 
-def ad_status():
-    installed = os.path.exists(AD_BINARY)
-    return {
+def app_status(app):
+    installed = os.path.exists(app["binary"])
+    st = {k: app.get(k) for k in APP_PUBLIC}
+    st.update({
         "installed": installed,
-        "version": ad_version() if installed else None,
-        "enabled": systemctl("is-enabled", AD_UNIT)[1] == "enabled",
-        "active": systemctl("is-active", AD_UNIT)[1],   # active, activating, failed, inactive …
-        "app_service": bool(app_service_file()),
+        "version": app_version(app) if installed else None,
+        "enabled": systemctl("is-enabled", app["unit"])[1] == "enabled",
+        "active": systemctl("is-active", app["unit"])[1],   # active, activating, failed, inactive …
+        "app_service": bool(app_service_file(app)),
+        "can_update": bool(app.get("update")),
         "busy": run_lock.locked(),
-    }
+    })
+    return st
 
 
-def ad_remove_app_service():
-    """Remove the user unit set up from Autodarts' own Service section, so the
-    board does not run twice. Stops it first if the user's manager is up."""
-    path = app_service_file()
+def app_remove_user_service(app):
+    """Remove the user unit the program set up itself, so it does not run
+    twice. Stops it first if the user's manager is up."""
+    path = app_service_file(app)
     if not path:
         return 0, ""
     subprocess.run(["systemctl", f"--machine={SOFTWARE_USER}@.host", "--user", "disable", "--now",
-                    "autodarts.service"], capture_output=True, timeout=60)
+                    app["user_unit"]], capture_output=True, timeout=60)
     base = os.path.dirname(path)
-    for entry in [path] + [os.path.join(base, d, "autodarts.service")
+    for entry in [path] + [os.path.join(base, d, app["user_unit"])
                            for d in os.listdir(base) if d.endswith(".wants")]:
         if os.path.lexists(entry):
             os.remove(entry)
-    return 0, "Dienst aus der Autodarts-App entfernt."
-
+    return 0, f"Eigenen Dienst von {app['name']} entfernt."
 
 
 # -- Board: LED ring, cameras ------------------------------------------------
@@ -327,16 +365,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(401, {"error": "Bitte anmelden."})
             if path == "/api/session":
                 return self.send_json(200, {"user": user})
-            if path == "/api/autodarts":
-                return self.send_json(200, ad_status())
+            if path == "/api/apps":
+                return self.send_json(200, [app_status(a) for a in self.apps.values()])
+            if path == "/api/autodarts" and "autodarts" in self.apps:   # up to 0.2.1
+                return self.send_json(200, app_status(self.apps["autodarts"]))
             if path == "/api/board":
                 st = board("status")
                 if isinstance(st, str):
                     return self.send_json(503, {"error": st})
                 return self.send_json(200, st)
-            if path == "/api/autodarts/logs":
-                r = subprocess.run(["journalctl", "-u", AD_UNIT, "-n", "60", "--no-pager",
-                                    "-o", "short-iso"], capture_output=True, text=True, timeout=30)
+            m = re.fullmatch(r"/api/(?:apps/)?([a-z0-9-]+)/logs", path)
+            if m and m.group(1) in self.apps:
+                r = subprocess.run(["journalctl", "-u", self.apps[m.group(1)]["unit"], "-n", "60",
+                                    "--no-pager", "-o", "short-iso"],
+                                   capture_output=True, text=True, timeout=30)
                 return self.send_body(200, r.stdout.strip() or "(noch keine Einträge)")
             if path == "/api/actions":
                 try:
@@ -385,8 +427,10 @@ class Handler(BaseHTTPRequestHandler):
             label = f"exec by {user} as {SOFTWARE_USER}: {command!r}"
             return self.run(["/bin/bash", "-c", command], software_popen_args(), label, DEFAULT_TIMEOUT)
 
-        if path.startswith("/api/autodarts/"):
-            return self.autodarts_op(user, path[len("/api/autodarts/"):])
+        # /api/autodarts/<op> is the address up to 0.2.1.
+        m = re.fullmatch(r"/api/(?:apps/([a-z0-9-]+)|(autodarts))/([a-z-]+)", path)
+        if m and (m.group(1) or m.group(2)) in self.apps:
+            return self.app_op(user, self.apps[m.group(1) or m.group(2)], m.group(3))
 
         if path == "/api/board/ring":
             body = self.read_json()
@@ -412,24 +456,28 @@ class Handler(BaseHTTPRequestHandler):
 
         return self.send_body(404, "Nicht gefunden")
 
-    def autodarts_op(self, user, op):
-        unit = AD_UNIT
+    def app_op(self, user, app, op):
+        unit, name, binary = app["unit"], app["name"], app["binary"]
 
         if op == "update":
+            if not app.get("update"):
+                return self.send_body(404, "Unbekannte Aktion")
+            if not os.path.exists(binary):
+                return self.send_body(409, f"{name} ist nicht installiert.")
+
             def restart_if_running():
                 if systemctl("is-active", unit)[1] != "active":
                     return ""
                 code, out = systemctl("restart", unit)
-                return "\nAutodarts neu gestartet.\n" if code == 0 else f"\nNeustart fehlgeschlagen: {out}\n"
-            if not os.path.exists(AD_BINARY):
-                return self.send_body(409, "Autodarts ist nicht installiert.")
-            # The updater looks for the user service the app can set up and has
-            # no user session to ask here; systemctl's complaint about that
-            # reads like a failed update, so drop that one line.
-            return self.run(["/bin/bash", "-o", "pipefail", "-c",
-                             '"$HOME/.local/bin/autodarts" update 2>&1 | '
-                             "sed -u '/Failed to connect to user scope bus/d'"],
-                            software_popen_args(), f"autodarts update by {user}", DEFAULT_TIMEOUT,
+                return f"\n{name} neu gestartet.\n" if code == 0 else f"\nNeustart fehlgeschlagen: {out}\n"
+            command = app["update"]
+            if app.get("update_hide"):
+                # e.g. systemctl's complaint about the missing user session,
+                # which reads like a failed update
+                pattern = app["update_hide"].replace("\\", "\\\\").replace("/", "\\/")
+                command = f"{{ {command} ; }} 2>&1 | sed -u {shlex.quote('/' + pattern + '/d')}"
+            return self.run(["/bin/bash", "-o", "pipefail", "-c", command],
+                            software_popen_args(), f"{app['id']} update by {user}", DEFAULT_TIMEOUT,
                             after=restart_if_running)
 
         actions = {
@@ -441,13 +489,13 @@ class Handler(BaseHTTPRequestHandler):
         if run_lock.locked():
             return self.send_json(409, {"error": "Es läuft gerade ein Befehl. Bitte warte, bis er fertig ist."})
         if op in ("start", "restart", "enable"):
-            if not os.path.exists(AD_BINARY):
-                return self.send_json(409, {"error": "Autodarts ist nicht installiert."})
-            if app_service_file():
-                return self.send_json(409, {"error": "Autodarts hat schon einen eigenen Dienst aus der App. "
+            if not os.path.exists(binary):
+                return self.send_json(409, {"error": f"{name} ist nicht installiert."})
+            if app_service_file(app):
+                return self.send_json(409, {"error": f"{name} hat schon einen eigenen Dienst eingerichtet. "
                                                      "Entferne ihn zuerst, sonst läuft es doppelt."})
-        self.log_message("autodarts %s by %s", op, user)
-        code, out = ad_remove_app_service() if op == "remove-app-service" else systemctl(*actions[op])
+        self.log_message("%s %s by %s", app["id"], op, user)
+        code, out = app_remove_user_service(app) if op == "remove-app-service" else systemctl(*actions[op])
         if code != 0:
             return self.send_json(500, {"error": out or f"systemctl {op} fehlgeschlagen"})
         return self.send_json(200, {"ok": True, "message": out})
@@ -541,10 +589,16 @@ def main():
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--actions", default="/etc/nexus/actions.json")
     p.add_argument("--static", default=str(Path(__file__).resolve().parent / "static"))
+    p.add_argument("--apps", default="/usr/share/nexus-panel/apps.json")
     args = p.parse_args()
 
     Handler.static_dir = Path(args.static).resolve()
     Handler.actions_file = args.actions
+    try:
+        Handler.apps = load_apps(args.apps)
+    except (OSError, ValueError) as e:   # the rest of the panel still works
+        print(f"nexus-panel: {args.apps}: {e}", flush=True)
+        Handler.apps = {}
     server = ThreadingHTTPServer(("", args.port), Handler)
     server.daemon_threads = True
     print(f"nexus-panel on port {args.port}, actions from {args.actions}", flush=True)

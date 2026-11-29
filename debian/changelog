@@ -1,3 +1,22 @@
+nexus (0.2.2) UNRELEASED; urgency=medium
+
+  * nexus-captive-portal: after a wrong Wi-Fi password the hotspot is back
+    about eight seconds sooner (11 s instead of 18 s). comitup tried the
+    network a second time; nexus-comitup starts comitup so that a "wrong
+    password" failure is not repeated.
+  * nexus-web-panel: the Autodarts card is now the table "Autoscoring", one
+    row per program with a status dot, a split button that stays in place
+    ("Starten" / "Immer automatisch starten" while stopped, "Stoppen" /
+    "Öffnen" while it runs) and the other actions as a bar of links.
+  * nexus-web-panel: while Autodarts is not installed the table says that
+    it must not be shipped pre-installed and is therefore installed by
+    the user.
+  * nexus-web-panel: scoring programs are entries in apps.json, handled by
+    the generic /api/apps; another program is a new entry plus its unit.
+    /api/autodarts keeps working.
+
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 17:00:00 +0100
+
 nexus (0.2.1) trixie; urgency=medium
 
   * nexus-captive-portal: the last portal page shows where the panel is

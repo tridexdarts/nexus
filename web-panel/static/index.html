@@ -38,15 +38,10 @@
     <div class="who">Angemeldet als <strong id="who"></strong> · <a href="#" id="logout">Abmelden</a></div>
     <h1>Was soll <span class="brand">Nexus</span> tun?</h1>
 
-    <h2>Autodarts</h2>
-    <div class="card pad" id="ad-card">
-      <div class="ad-head">
-        <span class="pill" id="ad-pill">…</span>
-        <span id="ad-meta" class="ad-meta"></span>
-      </div>
-      <p id="ad-text" class="ad-text"></p>
-      <div id="ad-buttons" class="ad-buttons"></div>
-      <a href="#" id="ad-logs" class="ad-logs" hidden>Protokoll anzeigen</a>
+    <h2>Autoscoring</h2>
+    <!-- One row per program from /api/apps (apps.json); all rows work alike. -->
+    <div class="card apps" id="apps" role="table" aria-label="Autoscoring-Software">
+      <div class="empty">Lade …</div>
     </div>
 
     <h2>Board</h2>
@@ -127,7 +122,7 @@ function showLogin(message) {
 function showApp(user) {
   $("who").textContent = user;
   show("app");
-  loadAutodarts();
+  loadApps();
   loadBoard();
   loadActions();
 }
@@ -163,7 +158,7 @@ $("logout").addEventListener("click", async (ev) => {
   await fetch("api/logout", { method: "POST", headers: HDR }).catch(() => {});
   $("result").hidden = true;
   $("command").value = "";
-  clearTimeout(adTimer);
+  clearTimeout(appsTimer);
   showLogin();
 });
 
@@ -219,119 +214,178 @@ $("ring-btn").addEventListener("click", () => {
   });
 });
 
-// ---- Autodarts ----
+// ---- Autoscoring software: one table row per program ----
+//
+// Row: name and version with the status dot at the right end of that line,
+// then the main button, and below it a bar of text links. The main button is a split button that stays in place: "Starten" /
+// "Immer automatisch starten" while the program is stopped, "Stoppen" /
+// "Öffnen" (the program's own page) while it runs. Everything else, e.g.
+// "Autostart aus", "Aktualisieren", "Protokoll", "Neu starten", is a link.
 
-const AD_TEXT = {
-  missing: 'Autodarts ist noch nicht installiert. Kopiere auf <a href="https://autodarts.com/downloads" target="_blank" rel="noopener">autodarts.com/downloads</a> den Befehl unter „Headless“ und füge ihn unten bei „Befehl ausführen“ ein.',
-  app: "Autodarts hat einen eigenen Dienst aus der App eingerichtet. Entferne ihn, damit Nexus Autodarts steuern kann und es nicht doppelt läuft.",
-  manual: "Autodarts läuft, startet aber nach einem Neustart nicht von selbst.",
-  stopped: "Autodarts ist installiert, läuft aber gerade nicht.",
-  running: "Autodarts läuft und startet automatisch, wenn Nexus eingeschaltet wird.",
-  autostopped: "Autodarts ist gestoppt, startet aber beim nächsten Einschalten wieder automatisch.",
-  failed: "Autodarts ist abgestürzt oder startet nicht. Schau ins Protokoll.",
-};
+let appsTimer = null;
 
-const AD_PORT = 3180;   // Autodarts' Board Manager
-let adTimer = null;
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
 
-function adButton(label, onClick, secondary) {
-  const b = document.createElement("button");
+function appButton(label, onClick, cls) {
+  const b = el("button", cls, label);
   b.type = "button";
-  b.textContent = label;
-  if (secondary) b.className = "secondary";
   b.disabled = running;
   b.addEventListener("click", onClick);
   return b;
 }
 
-async function adOp(op, confirmText) {
+async function appOp(app, op, confirmText) {
   if (running) return;
   if (confirmText && !confirm(confirmText)) return;
   setBusy(true);
   try {
-    const res = await fetch(`api/autodarts/${op}`, { method: "POST", headers: HDR });
+    const res = await fetch(`api/apps/${app.id}/${op}`, { method: "POST", headers: HDR });
     if (res.status === 401) return showLogin("Sitzung abgelaufen. Bitte melde dich erneut an.");
     const data = await res.json().catch(() => ({}));
     if (!res.ok) alert(data.error || "Das hat nicht geklappt.");
   } finally {
     setBusy(false);
-    loadAutodarts();
+    loadApps();
   }
 }
 
-async function adStream(title, op, confirmText) {
-  if (confirmText && !confirm(confirmText)) return;
-  await stream(title, `api/autodarts/${op}`, undefined, $("ad-card"));
-  loadAutodarts();
-}
-
-async function loadAutodarts() {
-  clearTimeout(adTimer);
-  if ($("app-view").hidden) return;
-  let st;
-  try {
-    const res = await fetch("api/autodarts", { cache: "no-store" });
-    if (res.status === 401) return showLogin();
-    st = await res.json();
-  } catch {
-    adTimer = setTimeout(loadAutodarts, 10000);
-    return;
-  }
-  const pill = $("ad-pill"), btns = $("ad-buttons");
-  btns.replaceChildren();
-  $("ad-meta").textContent = st.installed ? `Version ${st.version}` : "";
-  $("ad-logs").hidden = !st.installed;
-  const isActive = st.active === "active" || st.active === "activating";
-
-  let state, pillText, pillClass;
-  if (!st.installed) {
-    [state, pillText, pillClass] = ["missing", "Nicht installiert", "off"];
-  } else if (st.app_service) {
-    [state, pillText, pillClass] = ["app", "Doppelter Dienst", "warn"];
-    btns.append(adButton("App-Dienst entfernen", () => adOp("remove-app-service")));
-  } else if (st.active === "failed") {
-    [state, pillText, pillClass] = ["failed", "Fehler", "err"];
-    btns.append(adButton("Neu starten", () => adOp("restart")));
-    btns.append(adButton(st.enabled ? "Autostart aus" : "Stoppen", () => adOp(st.enabled ? "disable" : "stop"), true));
-  } else if (st.enabled) {
-    [state, pillText, pillClass] = isActive ? ["running", "Läuft", "on"] : ["autostopped", "Gestoppt", "off"];
-    btns.append(isActive ? adButton("Neu starten", () => adOp("restart"), true) : adButton("Starten", () => adOp("start")));
-    if (isActive) btns.append(adButton("Stoppen", () => adOp("stop"), true));
-    btns.append(adButton("Autostart aus", () => adOp("disable", "Autodarts soll beim Einschalten nicht mehr automatisch starten?"), true));
-  } else {
-    [state, pillText, pillClass] = isActive ? ["manual", "Läuft", "on"] : ["stopped", "Gestoppt", "off"];
-    btns.append(adButton("Automatisch starten", () => adOp("enable")));
-    btns.append(isActive ? adButton("Stoppen", () => adOp("stop"), true) : adButton("Nur jetzt starten", () => adOp("start"), true));
-  }
-  // Autodarts' own page (Board Manager), once it runs.
-  if (st.installed && !st.app_service && st.active === "active") {
-    const open = document.createElement("a");
-    open.className = "button";
-    open.href = `http://${location.hostname}:${AD_PORT}/`;
-    open.target = "_blank";
-    open.rel = "noopener";
-    open.textContent = "Autodarts öffnen";
-    btns.prepend(open);
-  }
-  if (st.installed) {
-    btns.append(adButton("Aktualisieren", () => adStream("Autodarts aktualisieren", "update"), true));
-  }
-  pill.textContent = pillText;
-  pill.dataset.state = pillClass;
-  $("ad-text").innerHTML = AD_TEXT[state];   // fixed strings only, no server data
-  adTimer = setTimeout(loadAutodarts, isActive || st.busy ? 5000 : 15000);
-}
-
-$("ad-logs").addEventListener("click", async (ev) => {
-  ev.preventDefault();
-  const res = await fetch("api/autodarts/logs", { cache: "no-store" });
-  showResultAfter($("ad-card"));
-  $("status-title").textContent = "Autodarts-Protokoll (letzte Einträge)";
+async function appLogs(app) {
+  const res = await fetch(`api/apps/${app.id}/logs`, { cache: "no-store" });
+  showResultAfter($("apps"));
+  $("status-title").textContent = `${app.name}-Protokoll (letzte Einträge)`;
   setStatus("info", "Protokoll");
   $("output").textContent = res.ok ? (await res.text()).replace(ANSI, "") : "Konnte nicht geladen werden.";
   $("output").scrollTop = $("output").scrollHeight;
   $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
-});
+}
+
+// What a row shows, from the program's state alone.
+function appView(st) {
+  const active = st.active === "active" || st.active === "activating";
+  if (!st.installed) return { state: "missing", pill: ["Nicht installiert", "off"] };
+  if (st.app_service) return { state: "app", pill: ["Doppelter Dienst", "warn"] };
+  if (st.active === "failed") return { state: "failed", pill: ["Fehler", "err"] };
+  if (active) return { state: "running", pill: [st.enabled ? "Läuft · Autostart" : "Läuft", "on"] };
+  return { state: "stopped", pill: [st.enabled ? "Gestoppt · Autostart" : "Gestoppt", "off"] };
+}
+
+function appRow(st) {
+  const view = appView(st);
+  const row = el("div", "app");
+  row.setAttribute("role", "row");
+  row.dataset.app = st.id;
+  row.dataset.state = view.state;
+
+  const name = el("div", "app-name");
+  name.setAttribute("role", "cell");
+  name.append(el("strong", "", st.name));
+  if (st.installed && st.version) name.append(el("span", "", `Version ${st.version}`));
+
+  const status = el("div", "app-status");
+  status.setAttribute("role", "cell");
+  // Only a dot, on the line of the name; the words are its tooltip and label.
+  const dot = el("span", "state-dot");
+  dot.dataset.state = view.pill[1];
+  dot.title = view.pill[0];
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", view.pill[0]);
+  status.append(dot);
+
+  const main = el("div", "app-main");
+  main.setAttribute("role", "cell");
+  const more = el("div", "app-more");
+  let text = "";
+
+  if (view.state === "missing") {
+    text = el("p", "app-text");
+    text.append(`${st.name} ist noch nicht installiert. `);
+    if (st.install_note) text.append(`${st.install_note} `);
+    if (st.install_url && /^https:\/\//.test(st.install_url)) {
+      const a = el("a", "", st.install_url.replace(/^https:\/\//, ""));
+      a.href = st.install_url; a.target = "_blank"; a.rel = "noopener";
+      text.append("Kopiere auf ", a, ` ${st.install_text || "den Installationsbefehl"} und füge ihn unten bei „Befehl ausführen“ ein.`);
+    } else {
+      text.append("Füge den Installationsbefehl des Herstellers unten bei „Befehl ausführen“ ein.");
+    }
+  } else if (view.state === "app") {
+    main.append(appButton("Dienst entfernen", () => appOp(st, "remove-app-service")));
+    text = el("p", "app-text", `${st.name} hat einen eigenen Dienst eingerichtet. Entferne ihn, damit Nexus ${st.name} steuern kann und es nicht doppelt läuft.`);
+  } else if (view.state === "failed") {
+    main.append(appButton("Neu starten", () => appOp(st, "restart")));
+    text = el("p", "app-text", `${st.name} ist abgestürzt oder startet nicht. Schau ins Protokoll.`);
+  } else if (view.state === "running") {
+    const stop = appButton("Stoppen", () => appOp(st, "stop"), "secondary");
+    if (st.port && st.active === "active") {
+      const open = el("a", "button", "Öffnen");
+      open.href = `http://${location.hostname}:${st.port}/`;
+      open.target = "_blank"; open.rel = "noopener";
+      open.title = `${st.name} öffnen`;
+      const split = el("div", "split");
+      split.append(stop, open);
+      main.append(split);
+    } else {
+      main.append(stop);
+    }
+  } else if (st.enabled) {   // stopped, comes back with the next power-on
+    main.append(appButton("Starten", () => appOp(st, "start")));
+  } else {                   // stopped
+    const split = el("div", "split");
+    split.append(appButton("Starten", () => appOp(st, "start")),
+                 appButton("Immer automatisch starten", () => appOp(st, "enable")));
+    main.append(split);
+  }
+  // The link bar.
+  if (st.installed && !st.app_service) {
+    if (st.enabled) more.append(appButton("Autostart aus", () => appOp(st, "disable",
+      `${st.name} soll beim Einschalten nicht mehr automatisch starten?`), "link"));
+    else if (view.state === "running") more.append(appButton("Immer automatisch starten", () => appOp(st, "enable"), "link"));
+    if (st.can_update) more.append(appButton("Aktualisieren", async () => {
+      await stream(`${st.name} aktualisieren`, `api/apps/${st.id}/update`, undefined, $("apps"));
+      loadApps();
+    }, "link"));
+    more.append(appButton("Protokoll", () => appLogs(st), "link"));
+    if (view.state === "running") more.append(appButton("Neu starten", () => appOp(st, "restart"), "link"));
+  }
+
+  row.append(name, status, main);
+  if (more.childElementCount) row.append(more);
+  if (text) row.append(text);
+  return row;
+}
+
+async function loadApps() {
+  clearTimeout(appsTimer);
+  if ($("app-view").hidden) return;
+  let list;
+  try {
+    const res = await fetch("api/apps", { cache: "no-store" });
+    if (res.status === 401) return showLogin();
+    list = await res.json();
+  } catch {
+    appsTimer = setTimeout(loadApps, 10000);
+    return;
+  }
+  const box = $("apps");
+  if (!list.length) {
+    box.replaceChildren(el("div", "empty", "Keine Autoscoring-Software eingerichtet."));
+    return;
+  }
+  const head = el("div", "app app-head");
+  head.setAttribute("role", "row");
+  for (const title of ["Software", "Status", ""]) {
+    const c = el("div", "", title);
+    c.setAttribute("role", "columnheader");
+    head.append(c);
+  }
+  box.replaceChildren(head, ...list.map(appRow));
+  const busy = list.some((st) => st.busy || st.active === "active" || st.active === "activating");
+  appsTimer = setTimeout(loadApps, busy ? 5000 : 15000);
+}
 
 // ---- running commands ----
 
@@ -396,7 +450,7 @@ $("exec-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const command = $("command").value.trim();
   if (!command) { $("command").focus(); return; }
-  stream("Eingefügter Befehl", "api/exec", { command }).then(loadAutodarts);
+  stream("Eingefügter Befehl", "api/exec", { command }).then(loadApps);
 });
 
 // Ctrl/Cmd+Enter in the box runs it; plain Enter keeps multi-line pastes intact.

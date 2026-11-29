@@ -48,22 +48,69 @@ Every command run is logged with the admin who started it
 (`journalctl -u nexus-panel`). In the terminal, act as that user with
 `sudo -u nexus-software bash`.
 
-## Autodarts
+## Autoscoring software (Autodarts)
+
+The panel's "Autoscoring" table has one row per scoring program, and every
+row works the same way. Autodarts is the one entry today.
+
+Autodarts must not be shipped pre-installed, so neither the image nor these
+packages contain it: every user installs it once, and the table says so
+while it is missing.
 
 The official installer (`curl -fsSL autodarts.sh | bash -s -- --headless`,
 pasted into the command box) puts Autodarts into `~/.local` of
-`nexus-software` and sets up no service. The panel's Autodarts card takes it
-from there, with [nexus-autodarts.service](nexus-autodarts.service): a
-system unit running `autodarts run` as `nexus-software`.
+`nexus-software` and sets up no service. The panel takes it from there, with
+[nexus-autodarts.service](nexus-autodarts.service): a system unit running
+`autodarts run` as `nexus-software`.
 
-| Card shows | Buttons |
-|---|---|
-| Not installed | Link to autodarts.com/downloads, paste the Headless line below |
-| App's own user service found (`~/.config/systemd/user/autodarts.service`) | Remove it, or Autodarts would run twice |
-| Installed, no autostart | Automatisch starten (`enable --now`) · Nur jetzt starten (`start`, until reboot) |
-| Autostart on | Neu starten · Stoppen · Autostart aus |
-| Running | Autodarts öffnen: link to Autodarts' own page (Board Manager) on port 3180 |
-| Always when installed | Aktualisieren (`autodarts update` as the user, then restart if running) · log |
+A row is: name and version, with the status as a coloured dot at the right
+end of that line (green: running, grey: stopped or not installed, amber:
+needs attention, red: failed; the words in the table below are its tooltip),
+then the main button, and below it a bar of text links. The main button is a split button that stays in place and
+changes its two halves with the state.
+
+| Status | Main button | Link bar |
+|---|---|---|
+| Nicht installiert | — (a sentence says where to get the install command) | — |
+| Gestoppt | **Starten** (`start`, until reboot) · **Immer automatisch starten** (`enable --now`) | Aktualisieren · Protokoll |
+| Gestoppt · Autostart | **Starten** | Autostart aus · Aktualisieren · Protokoll |
+| Läuft | **Stoppen** · **Öffnen** (the program's own page, port 3180) | Immer automatisch starten · Aktualisieren · Protokoll · Neu starten |
+| Läuft · Autostart | **Stoppen** · **Öffnen** | Autostart aus · Aktualisieren · Protokoll · Neu starten |
+| Fehler | **Neu starten** | Autostart aus · Aktualisieren · Protokoll |
+| Doppelter Dienst (the program's own user service exists, `~/.config/systemd/user/autodarts.service`) | **Dienst entfernen**, or it would run twice | — |
+
+"Öffnen" is only there while the program runs. "Aktualisieren" runs
+`autodarts update` as `nexus-software` and restarts the service if it was
+running.
+
+### Adding another scoring program
+
+The rows come from [apps.json](apps.json) (`/usr/share/nexus-panel/apps.json`);
+the page and the API (`/api/apps`, `/api/apps/<id>/<op>`) contain nothing
+Autodarts-specific. A new program needs:
+
+1. an entry in `apps.json`:
+
+   | Key | Meaning |
+   |---|---|
+   | `id`, `name` | key in the URLs (`a-z0-9-`), name on the page |
+   | `unit` | the system unit that runs it |
+   | `binary` | its program file; exists = installed |
+   | `version` | arguments that print the version, e.g. `["--version"]` (optional) |
+   | `port` | its own web page; "Öffnen" links to it while it runs (optional) |
+   | `update` | shell command for "Aktualisieren", run as `nexus-software` (optional) |
+   | `update_hide` | output lines containing this text are not shown (optional) |
+   | `user_unit` | a user unit the program can set up itself; while it exists the panel refuses to start a second copy (optional) |
+   | `install_note` | shown while it is not installed: why the user has to install it (optional) |
+   | `install_url`, `install_text` | shown while it is not installed: where the install command is (optional) |
+
+2. a system unit like [nexus-autodarts.service](nexus-autodarts.service)
+   (`User=nexus-software`, `ConditionPathExists=` the binary), installed by
+   the package with `--no-start --no-enable --no-stop-on-upgrade` in
+   `debian/rules`.
+
+The program itself is installed by the user, with the vendor's command in
+the command box, into the home of `nexus-software`.
 
 Why a system unit and not the app's user unit: it starts at boot without a
 login (no `loginctl enable-linger`), the panel controls it as root, and its
@@ -132,9 +179,10 @@ sudo apt install nexus-web-panel        # or "nexus" for everything
 | `nexus-panel.py` | `/usr/lib/nexus-panel/` |
 | `static/` + the captive portal's stylesheet, font and logo | `/usr/share/nexus-panel/static/` |
 | `actions.json` | `/usr/share/nexus-panel/`, copied to `/etc/nexus/actions.json` if that is missing — never overwritten afterwards |
+| `apps.json` | `/usr/share/nexus-panel/` — the scoring programs of the Autoscoring table |
 | `nexus-panel.service` | `/usr/lib/systemd/system/` (enabled and started on install) |
 | `nexus-panel-port80.service`, `port80.nft` | `/usr/lib/systemd/system/` (enabled and started on install), `/usr/share/nexus-panel/` |
-| `nexus-autodarts.service` | `/usr/lib/systemd/system/` (not enabled: the Autodarts card does that) |
+| `nexus-autodarts.service` | `/usr/lib/systemd/system/` (not enabled: the Autoscoring table does that) |
 
 The package also creates the user `nexus-software` (sysusers) and its home
 `/home/nexus-software` (tmpfiles).

@@ -1,0 +1,58 @@
+#!/usr/bin/python3
+"""Starts comitup with one change: a wrong Wi-Fi password is not tried twice.
+
+comitup tries a network entered in the portal two times before it brings the
+hotspot back. That helps when the first attempt fails by chance, but a wrong
+password fails the same way again and only keeps the user waiting about
+eight seconds longer. NetworkManager reports that case as "no secrets"; then
+the remaining attempts for the same network are dropped.
+
+comitup.service runs this in place of /usr/sbin/comitup (drop-in
+comitup.service.d/nexus-comitup.conf). comitup itself is not modified: if
+its internals ever change, the change is skipped and comitup runs as shipped.
+"""
+
+import logging
+import sys
+
+sys.path.insert(0, "/usr/share/comitup")   # where /usr/sbin/comitup finds it
+
+NO_SECRETS = 7   # NM_DEVICE_STATE_REASON_NO_SECRETS
+
+log = logging.getLogger("comitup")
+
+
+def no_retry_on_wrong_password():
+    from comitup import states
+
+    original = states.connecting_fail      # (state id, NetworkManager reason)
+    for name in ("conn_list", "connection", "state_id"):
+        getattr(states, name)              # AttributeError: not the comitup we know
+
+    def connecting_fail(state_id, reason):
+        if reason == NO_SECRETS and state_id == states.state_id:
+            again = [c for c in states.conn_list if c == states.connection]
+            if again:
+                log.info("Wrong password for %s - not trying it again", states.connection)
+                # In place: comitup's function reads this very list.
+                states.conn_list[:] = [c for c in states.conn_list if c != states.connection]
+        return original(state_id, reason)
+
+    # comitup looks its state functions up by name at every state change.
+    states.connecting_fail = connecting_fail
+
+
+def main():
+    # First: importing it attaches D-Bus to the GLib main loop, which the
+    # other comitup modules need before they are imported.
+    from comitup.comitup import main as comitup_main
+    try:
+        no_retry_on_wrong_password()
+    except Exception as e:   # run comitup unchanged rather than not at all
+        print(f"nexus-comitup: running comitup unchanged ({e!r})", file=sys.stderr)
+    sys.argv[0] = "/usr/sbin/comitup"
+    return comitup_main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

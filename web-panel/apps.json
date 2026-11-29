@@ -1,0 +1,16 @@
+[
+  {
+    "id": "autodarts",
+    "name": "Autodarts",
+    "unit": "nexus-autodarts.service",
+    "binary": "/home/nexus-software/.local/bin/autodarts",
+    "version": ["--version"],
+    "port": 3180,
+    "update": "\"$HOME/.local/bin/autodarts\" update",
+    "update_hide": "Failed to connect to user scope bus",
+    "user_unit": "autodarts.service",
+    "install_note": "Autodarts darf nicht vorinstalliert ausgeliefert werden, deshalb installierst du es einmal selbst.",
+    "install_url": "https://autodarts.com/downloads",
+    "install_text": "den Befehl unter „Headless“"
+  }
+]
