@@ -1,4 +1,4 @@
-nexus (0.2.2) UNRELEASED; urgency=medium
+nexus (0.2.2) trixie; urgency=medium
 
   * nexus-captive-portal: after a wrong Wi-Fi password the hotspot is back
     about eight seconds sooner (11 s instead of 18 s). comitup tried the
@@ -15,7 +15,7 @@ nexus (0.2.2) UNRELEASED; urgency=medium
     the generic /api/apps; another program is a new entry plus its unit.
     /api/autodarts keeps working.
 
- -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 17:00:00 +0100
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 17:26:48 +0100
 
 nexus (0.2.1) trixie; urgency=medium
 
