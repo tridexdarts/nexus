@@ -1,4 +1,4 @@
-nexus (0.2.4) UNRELEASED; urgency=medium
+nexus (0.2.4) trixie; urgency=medium
 
   * nexus-captive-portal: Wi-Fi setup by QR code. While the setup hotspot is
     up, nexus-wifi-qr watches the cameras for the Wi-Fi QR code a phone
@@ -62,7 +62,7 @@ nexus (0.2.4) UNRELEASED; urgency=medium
     version, at the bottom of the page). Autodarts is marked as recommended;
     a line says that other software can be installed as well.
 
- -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 21:00:00 +0100
+ -- Carsten Wesp <carsten.wesp@online.de>  Mon, 30 Nov 2026 00:20:26 +0100
 
 nexus (0.2.3) trixie; urgency=medium
 
