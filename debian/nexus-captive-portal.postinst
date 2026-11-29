@@ -2,19 +2,9 @@
 set -e
 
 CONF=/usr/share/nexus/comitup.conf
-OLD_DROPIN_DIR=/etc/systemd/system/comitup-web.service.d
 STATE=/var/lib/nexus-captive-portal
 
 have_systemd() { [ -d /run/systemd/system ]; }
-
-# Up to 0.1.0, postinst generated a drop-in that bind-mounted our templates
-# over comitup's for comitup's own web app. comitup-web now runs nexus-portal
-# (packaged drop-in in /usr/lib/systemd/system/comitup-web.service.d/), which
-# reads the templates directly.
-remove_old_dropin() {
-    rm -f "$OLD_DROPIN_DIR/nexus-templates.conf"
-    rmdir "$OLD_DROPIN_DIR" 2>/dev/null || true
-}
 
 # NetworkManager leaves every interface named in /etc/network/interfaces to
 # ifupdown. eth0 stays there (it carries SSH); the wlan0 stanza has to go, or
@@ -61,19 +51,23 @@ restart_comitup_on_config_change() {
     echo "$new" > "$STATE/comitup.conf.sha256"
 }
 
-# Boards set up with the old captive-portal/install.sh carry copies elsewhere.
-remove_install_sh_leftovers() {
-    rm -f /usr/local/sbin/nexus-comitup-callback
-    rm -rf /etc/nexus/comitup-templates
+# Up to 0.2.3 the portal set the first admin password, through a root helper
+# behind nexus-initpw.socket. It is gone; take what it left on the board.
+remove_password_helper() {
+    dpkg --compare-versions "$1" lt-nl 0.2.4 || return 0
+    if have_systemd; then
+        systemctl stop nexus-initpw.socket >/dev/null 2>&1 || true
+    fi
+    deb-systemd-helper purge nexus-initpw.socket >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/sockets.target.wants/nexus-initpw.socket /run/nexus-initpw.sock
 }
 
 case "$1" in
     configure)
         NM_RESTART=
-        remove_install_sh_leftovers
+        remove_password_helper "$2"
         handoff_wlan0
         dietpi_wifi
-        remove_old_dropin
         if have_systemd; then
             systemctl daemon-reload
             if [ -n "$NM_RESTART" ]; then
@@ -90,9 +84,9 @@ esac
 
 #DEBHELPER#
 
-# After the debhelper snippets, which create the user nexus-portal (sysusers) the
-# portal runs as. comitup-web only runs while the hotspot is up; a restart
-# swaps comitup's own web app (0.1.0) for nexus-portal.
+# After the debhelper snippets, which create the user nexus-portal (sysusers)
+# the portal runs as. comitup-web only runs while the hotspot is up; a restart
+# brings the new portal.
 if [ "$1" = configure ] && have_systemd; then
     deb-systemd-invoke try-restart comitup-web.service >/dev/null || true
 fi

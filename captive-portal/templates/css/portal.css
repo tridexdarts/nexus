@@ -285,10 +285,7 @@ header .back {
 header .back:active { background: var(--muted); }
 .is-busy header .back { visibility: hidden; }
 /* Where the setup stands: one bar per step. */
-.steps { flex: none; display: flex; gap: 6px; width: 100%; max-width: 440px; padding: 12px 16px 0; }
-.steps i { flex: 1; height: 3px; border-radius: 2px; background: var(--muted); }
-.steps i.on { background: var(--brand); }
-.steps i.done { background: var(--brand); opacity: .45; }
+
 /* The step's button: full width, always at the bottom of the screen. */
 .actions {
   position: sticky; bottom: 0;

@@ -7,7 +7,7 @@ and served as an apt repository on GitHub Pages. Boards update with
 | Package | Arch | Contents |
 |---|---|---|
 | `nexus` | all | Metapackage: depends on the four below |
-| `nexus-captive-portal` | all | comitup config, setup portal with first admin password, Wi-Fi LED and reset button ([captive-portal/](../../captive-portal/)) |
+| `nexus-captive-portal` | all | comitup config, setup portal, Wi-Fi QR code from the cameras, reset button ([captive-portal/](../../captive-portal/)) |
 | `nexus-board` | all | LED ring and camera port LEDs ([board/](../../board/)) |
 | `nexus-web-panel` | all | Command panel on port 8080 ([web-panel/](../../web-panel/)) |
 | `nexus-web-terminal` | arm64 | ttyd browser terminal on port 7681 ([web-terminal/](../../web-terminal/)), with the pinned upstream ttyd |
@@ -140,8 +140,8 @@ moves on to the real release with the next `apt upgrade`.
 
 ## What the captive-portal package does to the system
 
-`captive-portal/install.sh` used to do this by hand; the maintainer scripts in
-[debian/](../../debian/) now do it on install and upgrade:
+The maintainer scripts in [debian/](../../debian/) do this on install and
+upgrade:
 
 - **`/etc/comitup.conf`**: comitup owns that file, so `preinst` diverts
   comitup's copy to `/etc/comitup.conf.distrib` (`dpkg-divert`), and the
@@ -154,10 +154,9 @@ moves on to the real release with the next `apt upgrade`.
 - **comitup-web**: a packaged drop-in
   (`/usr/lib/systemd/system/comitup-web.service.d/nexus-portal.conf`) makes
   it run the Nexus portal as the system user `nexus-portal` (created via
-  sysusers). Upgrades from 0.1.0 remove the old generated drop-in
-  `/etc/systemd/system/comitup-web.service.d/nexus-templates.conf`.
-- **Units**: enables `nexus-initpw.socket` (password helper) and
-  `nexus-wifi-button.service` (LED, reset button). `nexus-access-reset.service`
+  sysusers). Upgrades from before 0.2.4 remove the password helper's socket.
+- **Units**: enables `nexus-wifi-button.service` (reset button, the Wi-Fi's
+  state for the LEDs) and `nexus-wifi-qr.service` (Wi-Fi QR code). `nexus-access-reset.service`
   is installed but never enabled or started by the package scripts.
 - **`/etc/network/interfaces`**: a wlan0 stanza is commented out (backup
   alongside) on every install or upgrade that finds one — normally only the
@@ -166,14 +165,10 @@ moves on to the real release with the next `apt upgrade`.
 - **Restarts**: comitup only when `comitup.conf` changed; NetworkManager only
   when the interfaces file was changed; comitup-web (if the hotspot is up)
   and nexus-wifi-button on every upgrade.
-- **Leftovers** of `install.sh` (`/usr/local/sbin/nexus-comitup-callback`,
-  `/etc/nexus/comitup-templates`) are removed.
 
-## Boards set up with the old install.sh scripts
+## The panel's buttons
 
-The packages take over cleanly: `nexus-web-panel` and `nexus-web-terminal`
-stop and remove the units the scripts put in `/etc/systemd/system` (they would
-shadow the packaged ones) and delete the copies in `/usr/local`. An existing
+An existing
 `/etc/nexus/actions.json` is kept. The package only creates it when missing
 and never changes it later, so new default buttons in a release do not reach
 boards that already have the file. (It is deliberately not a conffile: dpkg

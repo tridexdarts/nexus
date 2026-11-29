@@ -1,0 +1,31 @@
+# Scoring software that Nexus installs by itself.
+#
+# A package that brings such a program drops an entry into
+# /usr/share/nexus-panel/apps.d/ (see web-panel/README.md): its auto_install
+# command runs here as nexus-software, and the program takes over from the
+# ones it replaces. Runs at every start and after every package installation
+# (the trigger of nexus-web-panel), and again every ten minutes while an
+# installation fails, e.g. without network.
+#
+# Without a drop-in file there is nothing to do and the unit is skipped.
+
+[Unit]
+Description=Nexus: install and switch scoring software as the installed packages ask
+After=network-online.target
+Wants=network-online.target
+ConditionDirectoryNotEmpty=|/usr/share/nexus-panel/apps.d
+ConditionDirectoryNotEmpty=|/etc/nexus/apps.d
+# Never inside the image build.
+ConditionVirtualization=!container
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/nexus-panel/nexus-panel.py --sync-apps
+StateDirectory=nexus-apps
+Restart=on-failure
+RestartSec=10min
+TimeoutStartSec=1h
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

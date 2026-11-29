@@ -4,7 +4,7 @@ Section: contrib/net
 Priority: optional
 Maintainer: Carsten Wesp <carsten.wesp@online.de>
 Build-Depends: debhelper-compat (= 13),
-# Creates the user nexus-portal (debian/nexus-captive-portal.sysusers).
+# Creates the users nexus-portal, nexus-software and nexus-terminal (debian/*.sysusers).
                dh-sequence-installsysusers
 Build-Depends-Indep: gnupg
 # nexus-web-terminal downloads the pinned ttyd release (debian/rules).
@@ -44,19 +44,21 @@ Depends: network-manager,
          python3-dbus,
          python3-flask,
          python3-libgpiod (>= 2),
+# nexus-qr-scan: finds the Wi-Fi QR code in the cameras' pictures.
+         python3-zbar,
+         python3-pil,
          ${misc:Depends}
 Description: Wi-Fi setup hotspot and captive portal for the Tridex Nexus PCB
  When the board cannot join a known network it opens the hotspot
  "Nexus-<nnn>" with a captive portal that lists nearby networks and takes
- the password. On a fresh board the portal first asks for the password of
- the admin account "tridex", which ships locked. Built on comitup; this
- package provides its configuration and the Nexus portal, which runs as an
- unprivileged user and sets the password through a root helper that can
- set nothing else.
+ the password; a Wi-Fi QR code held in front of a camera does the same.
+ Built on comitup; this package provides its configuration and the Nexus
+ portal, which runs without privileges.
  .
- Also drives the Wi-Fi LED (blinking: setup needed, on: connected) and the
- Wi-Fi reset button: held for 3 s it locks the admin account again,
- deletes its SSH keys and the saved Wi-Fi networks, and reboots into setup.
+ Also reports the Wi-Fi's state to the LEDs (nexus-board) and watches the
+ reset button: held for 3 s it puts the admin account back to the board's
+ factory password, deletes its SSH keys and the saved Wi-Fi networks, and
+ reboots into setup.
  .
  Replaces /etc/comitup.conf (via dpkg-divert) and hands wlan0 from ifupdown
  to NetworkManager.

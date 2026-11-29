@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+"""Read QR codes from one camera and print their text, one per line.
+
+Usage: nexus-qr-scan [--stats] <device>
+
+The scanner of nexus-wifi-qr, one process per camera. It takes the pictures
+itself (V4L2) instead of leaving that to zbarcam, because zbarcam asks the
+camera for uncompressed pictures, and at 1280x720 a USB camera delivers
+those at 10 per second or fewer. As MJPEG the same camera delivers 30 and
+more: the code is seen sooner, the picture is less blurred while the phone
+moves, and the camera's exposure settles on the bright display faster.
+
+Searching a 1280x720 picture for a code takes the board about 0.2 seconds,
+a picture of half the size a quarter of that. So most pictures are searched
+at half size, which finds a code held close to the camera (a fifth of the
+picture's width or more) within a twentieth of a second, and every fifth one
+at full size, for codes that are small or further away.
+
+Always works on the newest picture; pictures that arrive while one is being
+searched are dropped. Cameras without MJPEG are read uncompressed.
+
+--stats prints pictures per second and the time per picture to stderr.
+"""
+
+import fcntl
+import io
+import mmap
+import os
+import select
+import struct
+import sys
+import time
+
+import zbar
+from PIL import Image
+
+WIDTH, HEIGHT = (int(v) for v in os.environ.get("NEXUS_QR_SIZE", "1280x720").split("x"))
+FPS = int(os.environ.get("NEXUS_QR_FPS", "30"))
+FULL_EVERY = int(os.environ.get("NEXUS_QR_FULL_EVERY", "5"))   # every n-th picture at full size
+SAME_TEXT_AGAIN = 1.0    # seconds until a code that stays in view is printed again
+NO_PICTURE = 5.0         # seconds without a picture: give up (nexus-wifi-qr starts us again)
+BUFFERS = 4
+
+# <linux/videodev2.h>, 64-bit layout
+VIDIOC_S_FMT, VIDIOC_S_PARM = 0xC0D05605, 0xC0CC5616
+VIDIOC_REQBUFS, VIDIOC_QUERYBUF = 0xC0145608, 0xC0585609
+VIDIOC_QBUF, VIDIOC_DQBUF = 0xC058560F, 0xC0585611
+VIDIOC_STREAMON = 0x40045612
+CAPTURE, MMAP = 1, 1
+MJPG = int.from_bytes(b"MJPG", "little")
+YUYV = int.from_bytes(b"YUYV", "little")
+
+
+class Camera:
+    def __init__(self, device, pixelformat):
+        self.fd = os.open(device, os.O_RDWR | os.O_NONBLOCK)
+        self.maps = []
+        try:
+            self.start(pixelformat)
+        except OSError:
+            self.close()                 # or the next attempt finds the camera busy
+            raise
+
+    def start(self, pixelformat):
+        fmt = bytearray(208)
+        struct.pack_into("I", fmt, 0, CAPTURE)
+        struct.pack_into("IIII", fmt, 8, WIDTH, HEIGHT, pixelformat, 1)   # field: none
+        fcntl.ioctl(self.fd, VIDIOC_S_FMT, fmt)
+        self.width, self.height, self.pixelformat = struct.unpack_from("III", fmt, 8)
+        if self.pixelformat != pixelformat:
+            raise OSError(f"no {pixelformat.to_bytes(4, 'little').decode()} pictures")
+        parm = bytearray(204)
+        struct.pack_into("I", parm, 0, CAPTURE)
+        struct.pack_into("II", parm, 12, 1, FPS)
+        try:
+            fcntl.ioctl(self.fd, VIDIOC_S_PARM, parm)
+        except OSError:
+            pass                         # the camera's own rate then
+        req = bytearray(20)
+        struct.pack_into("III", req, 0, BUFFERS, CAPTURE, MMAP)
+        fcntl.ioctl(self.fd, VIDIOC_REQBUFS, req)
+        for index in range(struct.unpack_from("I", req, 0)[0]):
+            buf = self.buffer(index)
+            fcntl.ioctl(self.fd, VIDIOC_QUERYBUF, buf)
+            offset, length = struct.unpack_from("QI", buf, 64)
+            self.maps.append(mmap.mmap(self.fd, length, offset=offset))
+            fcntl.ioctl(self.fd, VIDIOC_QBUF, buf)
+        fcntl.ioctl(self.fd, VIDIOC_STREAMON, struct.pack("i", CAPTURE))
+
+    @staticmethod
+    def buffer(index=0):
+        buf = bytearray(88)
+        struct.pack_into("II", buf, 0, index, CAPTURE)
+        struct.pack_into("I", buf, 60, MMAP)
+        return buf
+
+    def newest(self):
+        """The newest picture as bytes, or None if none came in time."""
+        if not select.select([self.fd], [], [], NO_PICTURE)[0]:
+            return None
+        last = None
+        while True:
+            buf = self.buffer()
+            try:
+                fcntl.ioctl(self.fd, VIDIOC_DQBUF, buf)
+            except BlockingIOError:
+                break
+            if last is not None:
+                fcntl.ioctl(self.fd, VIDIOC_QBUF, last)     # older picture: drop it
+            last = buf
+        if last is None:
+            return b""
+        index, used = struct.unpack_from("I", last, 0)[0], struct.unpack_from("I", last, 8)[0]
+        data = self.maps[index][:used]
+        fcntl.ioctl(self.fd, VIDIOC_QBUF, last)
+        return data
+
+    def close(self):
+        for m in self.maps:
+            m.close()
+        os.close(self.fd)
+
+    def grey(self, data, half):
+        """(width, height, 8-bit grey picture) from what the camera sent."""
+        if self.pixelformat == YUYV:
+            size = (self.width, self.height)
+            image = Image.frombytes("L", size, data[0:size[0] * size[1] * 2:2])
+            if half:
+                image = image.reduce(2)
+        else:
+            image = Image.open(io.BytesIO(data))
+            # brightness only, and the JPEG decoder does the halving: both save time
+            image.draft("L", (image.width // 2, image.height // 2) if half else image.size)
+            if image.mode != "L":
+                image = image.convert("L")
+        return image.width, image.height, image.tobytes()
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a != "--stats"]
+    stats = "--stats" in sys.argv[1:]
+    if len(args) != 1:
+        sys.exit(__doc__.strip())
+    device = args[0]
+    scanner = zbar.ImageScanner()
+    scanner.parse_config("disable")
+    scanner.parse_config("qrcode.enable")
+    try:
+        camera = Camera(device, MJPG)
+    except OSError:
+        camera = Camera(device, YUYV)
+    printed = {}                         # text -> time it was printed
+    bad = count = pictures = 0
+    spent = 0.0
+    since = time.monotonic()
+    while True:
+        data = camera.newest()
+        if data is None:
+            sys.exit(f"{device}: no pictures")
+        if not data:
+            continue
+        started = time.monotonic()
+        try:
+            pictures += 1
+            width, height, grey = camera.grey(data, half=pictures % FULL_EVERY != 0)
+            bad = 0
+        except Exception:                # a damaged picture; many: not the JPEG we can read
+            bad += 1
+            if bad >= 30 and camera.pixelformat == MJPG:
+                camera.close()
+                camera, bad = Camera(device, YUYV), 0
+            continue
+        image = zbar.Image(width, height, "Y800", grey)
+        scanner.scan(image)
+        now = time.monotonic()
+        for symbol in image:
+            text = symbol.data.replace("\n", " ").strip()
+            if text and now - printed.get(text, -SAME_TEXT_AGAIN) >= SAME_TEXT_AGAIN:
+                printed[text] = now
+                print(text, flush=True)
+        count, spent = count + 1, spent + now - started
+        if stats and now - since >= 2.0:
+            fmt = camera.pixelformat.to_bytes(4, "little").decode()
+            print(f"{device}: {camera.width}x{camera.height} {fmt}, {count / (now - since):.1f} pictures/s, "
+                  f"{spent / count * 1000:.0f} ms each", file=sys.stderr, flush=True)
+            count, spent, since = 0, 0.0, now
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

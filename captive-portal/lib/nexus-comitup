@@ -1,15 +1,24 @@
 #!/usr/bin/python3
-"""Starts comitup with one change: a wrong Wi-Fi password is not tried twice.
+"""Starts comitup with two changes.
 
-comitup tries a network entered in the portal two times before it brings the
-hotspot back. That helps when the first attempt fails by chance, but a wrong
-password fails the same way again and only keeps the user waiting about
-eight seconds longer. NetworkManager reports that case as "no secrets"; then
-the remaining attempts for the same network are dropped.
+1. A wrong Wi-Fi password is not tried twice. comitup tries a network entered
+   in the portal two times before it brings the hotspot back. That helps
+   when the first attempt fails by chance, but a wrong password fails the
+   same way again and only keeps the user waiting about eight seconds
+   longer. NetworkManager reports that case as "no secrets"; then the
+   remaining attempts for the same network are dropped.
+
+2. No hotspot while the board is on a network by cable (nexus_net.wired: an
+   Ethernet connection with a gateway). The board is reachable there and
+   needs no Wi-Fi, so comitup's HOTSPOT state then opens no hotspot; it
+   still looks for its saved Wi-Fi networks from time to time. When the
+   cable is pulled and no Wi-Fi is connected, the hotspot comes up within
+   seconds; when the cable is plugged in, it goes down.
 
 comitup.service runs this in place of /usr/sbin/comitup (drop-in
 comitup.service.d/nexus-comitup.conf). comitup itself is not modified: if
-its internals ever change, the change is skipped and comitup runs as shipped.
+its internals ever change, the change concerned is skipped and comitup runs
+as shipped.
 """
 
 import logging
@@ -18,6 +27,7 @@ import sys
 sys.path.insert(0, "/usr/share/comitup")   # where /usr/sbin/comitup finds it
 
 NO_SECRETS = 7   # NM_DEVICE_STATE_REASON_NO_SECRETS
+CABLE_EVERY = 2  # seconds between looks at the cable
 
 log = logging.getLogger("comitup")
 
@@ -42,14 +52,63 @@ def no_retry_on_wrong_password():
     states.connecting_fail = connecting_fail
 
 
+def no_hotspot_on_cable():
+    from gi.repository.GLib import timeout_add
+    from comitup import modemgr, nm, states
+    from nexus_net import wired            # next to this file
+
+    original = states.hotspot_start        # (reason)
+    for name in ("com_state", "startup", "dns_names", "set_state", "dns_to_conn"):
+        getattr(states, name)              # AttributeError: not the comitup we know
+    seen = {"cable": wired()}
+
+    def hotspot_down():
+        device = modemgr.get_ap_device()
+        if states.dns_names and nm.get_active_ssid(device) == states.dns_to_conn(states.dns_names[0]):
+            log.info("Network cable connected - closing the hotspot")
+            nm.disconnect(device)
+
+    def hotspot_start(reason):
+        seen["cable"] = wired()
+        # At its start comitup only passes through HOTSPOT to try the saved
+        # networks (single radio); that part stays.
+        if seen["cable"] and not (states.startup and modemgr.get_mode() == modemgr.SINGLE_MODE):
+            log.info("Network cable connected - no hotspot")
+            try:
+                hotspot_down()
+            except Exception as e:
+                log.warning("could not close the hotspot: %r", e)
+            return
+        return original(reason)
+
+    def look():
+        cable = wired()
+        if cable != seen["cable"]:
+            seen["cable"] = cable
+            if states.com_state == "HOTSPOT":
+                if cable:
+                    try:
+                        hotspot_down()
+                    except Exception as e:
+                        log.warning("could not close the hotspot: %r", e)
+                else:
+                    log.info("Network cable gone - opening the hotspot")
+                    states.set_state("HOTSPOT", force=True)
+        return True
+
+    states.hotspot_start = hotspot_start
+    timeout_add(CABLE_EVERY * 1000, look)
+
+
 def main():
     # First: importing it attaches D-Bus to the GLib main loop, which the
     # other comitup modules need before they are imported.
     from comitup.comitup import main as comitup_main
-    try:
-        no_retry_on_wrong_password()
-    except Exception as e:   # run comitup unchanged rather than not at all
-        print(f"nexus-comitup: running comitup unchanged ({e!r})", file=sys.stderr)
+    for change in (no_retry_on_wrong_password, no_hotspot_on_cable):
+        try:
+            change()
+        except Exception as e:   # run comitup without it rather than not at all
+            print(f"nexus-comitup: {change.__name__} skipped ({e!r})", file=sys.stderr)
     sys.argv[0] = "/usr/sbin/comitup"
     return comitup_main()
 

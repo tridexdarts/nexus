@@ -3,24 +3,56 @@
 
     nexus-board                       show ring and cameras   (as root)
     nexus-board ring on|off           switch the LED ring
+    nexus-board signal <event>        report an event to the LEDs' state machine
     nexus-board daemon                nexus-board.service
 
 The daemon owns the GPIO lines for as long as it runs: with libgpiod v2 only
 the process holding a line can be sure its level stays put.
 
-- LED ring: on or off on request. The last state is kept in
-  /var/lib/nexus-board/ring and restored at boot; a new board starts with
-  the ring on.
+- LED ring: a light, on or off on request, until the next restart: the board
+  always starts with the setting "on".
+- The ring and the status LED on the board also show what the board is
+  doing. One state machine drives both, and it is in exactly one of these
+  states at any time:
+
+      state      ring / status LED         leaves it
+      start      off                       like "off"; alone after 90 s -> on
+      off        off                       hotspot -> setup, connected -> on
+      setup      slow blinking             off -> off, connected -> on
+      confirm    three quick flashes       when the flashes are done -> hold
+                                           (nothing interrupts them)
+      hold       off                       off -> off, connected -> on;
+                                           alone after 8 s -> off
+      on         ring: its on/off          off -> off, hotspot -> setup
+                 setting; status LED: on
+
+  and from every state but "confirm" the event "confirm" leads to "confirm".
+  Events not listed for a state change nothing: "hold" keeps the LEDs dark
+  after a confirmation although the hotspot is still up for a moment.
+
+  The events come from outside (signal <event>): off (connecting to a
+  Wi-Fi, or resetting), hotspot (the setup hotspot is up), connected (on the
+  Wi-Fi) from nexus-wifi-button, which reports the Wi-Fi every two seconds;
+  confirm from nexus-wifi-button (reset button held long enough) and
+  nexus-wifi-qr (Wi-Fi QR code read). Without them (nexus-board installed
+  alone) the machine goes from "start" to "on" and the ring is a plain light.
+
+  So a steadily lit ring means one thing: the board is on the Wi-Fi (and
+  nobody switched the ring off as a light).
 - Port LEDs: one per camera port, on while a camera (a USB device with a
   video interface, class 0x0e) is plugged into that port, directly or
-  through a hub. Checked every second, so the LEDs are right from boot on
-  without udev scripts.
+  through a hub. The ports are looked at the moment the kernel reports a USB
+  device coming or going (its uevents), and every two seconds besides, so
+  the LEDs are right from boot on and follow a plug at once.
 
 Requests on /run/nexus-board.sock (nexus-board.socket, root only; the web
 panel uses it too), one line each, the reply is one line of JSON:
 
-    status            -> {"ring": true, "cameras": [{"port": "USB 1", "camera": true}, ...]}
-    ring on|off       -> the same, after switching
+    status            -> {"ring": true, "state": "on", "cameras": [{"port": "USB 1", "camera": true}, ...]}
+    ring on|off       -> the same, after switching ("ring" is the setting, not what it shows)
+    signal <event>    -> the same, after the event
+    watch             -> the status now, and again on every change, one line
+                         each, until the client closes (the panel's live view)
     anything else     -> {"error": "<reason>"}
 
 Pins come from the environment (see nexus-board.service).
@@ -31,12 +63,22 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import sys
+import time
 
 SOCKET = "/run/nexus-board.sock"
 CHIP = os.environ.get("NEXUS_GPIO_CHIP", "/dev/gpiochip4")
 RING_LINE = int(os.environ.get("NEXUS_LEDRING_LINE", "8"))
+# The small status LED next to the Wi-Fi button. Its line is pulled up: the LED
+# is lit whenever nothing drives the pin low. The Nexus image therefore
+# declares it in the device tree, so that the kernel switches it off early in
+# the start, and it is driven through that kernel LED. Without one (other
+# images) the GPIO line is used; empty = the board has no status LED.
+STATUS_LED = os.environ.get("NEXUS_STATUS_LED", "/sys/class/leds/nexus-status")
+STATUS_LINE = os.environ.get("NEXUS_STATUS_LED_LINE", "12")
+STATUS_LINE = int(STATUS_LINE) if STATUS_LINE.strip() else None
 # "<label>=<USB controller>[+<USB controller>…]:<line>", comma-separated.
 # A port is named by the controller(s) its data lines are wired to, as they
 # appear under /sys/devices/platform: for a USB 2 host port its EHCI and its
@@ -53,10 +95,39 @@ RING_LINE = int(os.environ.get("NEXUS_LEDRING_LINE", "8"))
 PORTS = os.environ.get(
     "NEXUS_CAMERA_PORTS",
     "USB 1=fd000000.usb:10,USB 2=fd880000.usb+fd8c0000.usb:11,USB 3=fd800000.usb+fd840000.usb:9")
-STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/nexus-board")
-RING_STATE = os.path.join(STATE_DIR, "ring")
 SYSFS_USB = os.environ.get("NEXUS_SYSFS_USB", "/sys/bus/usb/devices")
-SCAN_EVERY = 1.0
+SCAN_EVERY = 2.0         # the ports are also looked at without a USB event
+SETTLE = (0.15, 0.6)     # and again this long after one: a camera's video interface
+                         # shows up a moment after the device itself
+TICK = 0.05              # loop period while the LEDs blink
+
+# The LEDs' state machine. A state is one of the names below and has:
+#   a pattern   steps of (seconds, lit?), repeated; None = no pattern, the
+#               ring shows its on/off setting and the status LED is on
+#   events      event -> next state; events not named change nothing
+#   a timeout   (seconds, next state) when it ends by itself
+DARK = [(1.0, False)]
+BLINK3 = [(0.25, False)] + [(0.15, True), (0.15, False)] * 3 + [(0.35, False)]
+EVENTS = ("off", "hotspot", "connected", "confirm")
+STATES = {
+    "start": {"pattern": DARK, "timeout": (90.0, "on"),
+              "events": {"off": "off", "hotspot": "setup", "connected": "on", "confirm": "confirm"}},
+    "off": {"pattern": DARK,
+            "events": {"hotspot": "setup", "connected": "on", "confirm": "confirm"}},
+    # Starts dark: comitup passes through its hotspot for a moment at every start.
+    "setup": {"pattern": [(1.0, False), (1.0, True)],
+              "events": {"off": "off", "connected": "on", "confirm": "confirm"}},
+    # The three flashes always finish.
+    "confirm": {"pattern": BLINK3, "timeout": (sum(seconds for seconds, _ in BLINK3), "hold"),
+                "events": {}},
+    # Dark after a confirmation: the hotspot is still up for a moment (comitup
+    # takes a few seconds to leave it, a reset a few to restart the board),
+    # and that must not start the blinking again.
+    "hold": {"pattern": DARK, "timeout": (8.0, "off"),
+             "events": {"off": "off", "connected": "on", "confirm": "confirm"}},
+    "on": {"pattern": None,
+           "events": {"off": "off", "hotspot": "setup", "confirm": "confirm"}},
+}
 
 
 def parse_ports(spec):
@@ -96,43 +167,36 @@ def camera_on(port):
     return False
 
 
-def load_ring():
-    try:
-        with open(RING_STATE, encoding="ascii") as f:
-            return f.read().strip() != "off"
-    except (OSError, UnicodeDecodeError):
-        return True          # a new board starts with the ring on
-
-
-def save_ring(on):
-    tmp = RING_STATE + ".tmp"
-    with open(tmp, "w", encoding="ascii") as f:
-        f.write("on\n" if on else "off\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, RING_STATE)
-
-
 class Board:
     def __init__(self):
         self.ports = parse_ports(PORTS)
-        self.ring = load_ring()
+        self.ring = True                 # the setting; not kept across restarts
         self.cameras = {label: False for label, _, _ in self.ports}
         self.lines = None
+        self.state = "start"             # the LEDs' state: always exactly one of STATES
+        self.state_since = time.monotonic()
+        self.ring_out = False
+        self.led_out = False
+        self.led_file = None             # the kernel LED's brightness, if there is one
+        self.led_line = None             # else its GPIO line
+        try:
+            self.led_file = open(os.path.join(STATUS_LED, "brightness"), "w", encoding="ascii")
+        except OSError:
+            self.led_line = STATUS_LINE
         if not os.path.exists(CHIP):
             log(f"{CHIP} not found, not a Nexus board? Reporting cameras only.")
             return
         import gpiod
         from gpiod.line import Direction, Value
         self.Value = Value
-        config = {RING_LINE: gpiod.LineSettings(
-            direction=Direction.OUTPUT,
-            output_value=Value.ACTIVE if self.ring else Value.INACTIVE)}
-        for _, _, line in self.ports:
+        config = {RING_LINE: gpiod.LineSettings(direction=Direction.OUTPUT,
+                                                output_value=Value.INACTIVE)}
+        for line in [line for _, _, line in self.ports] + ([self.led_line] if self.led_line is not None else []):
             config[line] = gpiod.LineSettings(direction=Direction.OUTPUT,
                                               output_value=Value.INACTIVE)
         self.lines = gpiod.request_lines(CHIP, consumer="nexus-board", config=config)
-        log(f"LED ring ({CHIP} line {RING_LINE}) {'on' if self.ring else 'off'}; camera ports: "
+        log("status LED: " + (STATUS_LED if self.led_file else f"line {self.led_line}" if self.led_line is not None else "none"))
+        log(f"LED ring ({CHIP} line {RING_LINE}); camera ports: "
             + ", ".join(f"{label} {path} line {line}" for label, path, line in self.ports))
 
     def set(self, line, on):
@@ -147,8 +211,51 @@ class Board:
                 self.set(line, now)
                 log(f"{label} ({path}): camera {'connected' if now else 'gone'}")
 
+    def enter(self, state, now, why):
+        if state != self.state:
+            log(f"LEDs: {self.state} -> {state} ({why})")
+            self.state, self.state_since = state, now
+
+    def event(self, name, now):
+        """An event from outside; the state decides whether it means anything."""
+        self.enter(STATES[self.state]["events"].get(name, self.state), now, name)
+
+    def update_leds(self, now):
+        """Ring and status LED together, from the one state."""
+        timeout = STATES[self.state].get("timeout")
+        if timeout and now - self.state_since >= timeout[0]:
+            self.enter(timeout[1], now, "time")
+        pattern = STATES[self.state]["pattern"]
+        if pattern is None:
+            ring, led = self.ring, True
+        else:
+            t = (now - self.state_since) % sum(seconds for seconds, _ in pattern)
+            for seconds, lit in pattern:
+                if t < seconds:
+                    break
+                t -= seconds
+            ring = led = lit
+        if ring != self.ring_out:
+            self.ring_out = ring
+            self.set(RING_LINE, ring)
+        if led != self.led_out:
+            self.led_out = led
+            self.set_status_led(led)
+
+    def set_status_led(self, on):
+        if self.led_file is not None:
+            try:
+                self.led_file.seek(0)
+                self.led_file.write("1" if on else "0")
+                self.led_file.flush()
+            except OSError as e:
+                log(f"status LED: {e}")
+        elif self.led_line is not None:
+            self.set(self.led_line, on)
+
     def status(self):
         return {"ring": self.ring if self.lines is not None else None,
+                "state": self.state,
                 "cameras": [{"port": label, "camera": self.cameras[label]}
                             for label, _, _ in self.ports]}
 
@@ -161,10 +268,11 @@ class Board:
                 return {"error": "no-gpio"}
             on = words[1] == "on"
             if on != self.ring:
-                self.set(RING_LINE, on)
-                self.ring = on
-                save_ring(on)
+                self.ring = on           # update_leds() shows it in the state "on"
                 log(f"LED ring {words[1]}")
+            return self.status()
+        if len(words) == 2 and words[0] == "signal" and words[1] in EVENTS:
+            self.event(words[1], time.monotonic())
             return self.status()
         return {"error": "unknown-command"}
 
@@ -173,24 +281,93 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def usb_events():
+    """A socket that becomes readable when the kernel reports a device coming
+    or going, or None if that is not possible here."""
+    try:
+        sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 15)   # NETLINK_KOBJECT_UEVENT
+        sock.bind((0, 1))                                                # group 1: kernel events
+        sock.setblocking(False)
+        return sock
+    except OSError as e:
+        log(f"no kernel device events ({e}); looking at the ports every {SCAN_EVERY:g} s only")
+        return None
+
+
 def daemon():
     if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
         sys.exit("nexus-board daemon: start it through nexus-board.socket")
     srv = socket.socket(fileno=3)
+    events = usb_events()
     board = Board()
     board.scan()
-    while True:
-        ready, _, _ = select.select([srv], [], [], SCAN_EVERY)
-        if ready:
-            conn, _ = srv.accept()
-            with conn:
-                conn.settimeout(5)
-                try:
-                    request = conn.makefile("rb").readline(64).decode("ascii", "replace").strip()
-                    conn.sendall(json.dumps(board.handle(request)).encode() + b"\n")
-                except OSError:
-                    pass
-        board.scan()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # so that "finally" below runs
+    watchers = []            # connections that asked to "watch"
+    shown = None             # the status the watchers have
+    rescans = []             # times at which to look at the ports again
+    next_scan = time.monotonic() + SCAN_EVERY
+    try:
+        while True:
+            now = time.monotonic()
+            board.update_leds(now)
+            status = json.dumps(board.status())
+            if status != shown:
+                shown = status
+                for conn in watchers[:]:
+                    try:
+                        conn.sendall(status.encode() + b"\n")
+                    except OSError:
+                        watchers.remove(conn)
+                        conn.close()
+            wake = min([next_scan] + rescans)
+            state = STATES[board.state]
+            blinking = state["pattern"] not in (None, DARK)
+            if "timeout" in state:
+                wake = min(wake, board.state_since + state["timeout"][0])
+            timeout = max(0.0, min(wake - now, TICK if blinking else SCAN_EVERY))
+            ready, _, _ = select.select([srv] + ([events] if events else []) + watchers, [], [], timeout)
+            for sock in ready:
+                if sock is srv:
+                    conn, _ = srv.accept()
+                    conn.settimeout(5)
+                    try:
+                        request = conn.makefile("rb").readline(64).decode("ascii", "replace").strip()
+                        if request == "watch":
+                            conn.sendall(json.dumps(board.status()).encode() + b"\n")
+                            conn.settimeout(2)       # a stuck watcher must not hold up the LEDs
+                            watchers.append(conn)
+                            continue
+                        conn.sendall(json.dumps(board.handle(request)).encode() + b"\n")
+                    except OSError:
+                        pass
+                    conn.close()
+                elif sock is events:
+                    usb = False
+                    try:
+                        while True:                  # drain what has queued up
+                            usb |= b"SUBSYSTEM=usb" in sock.recv(16384)
+                    except OSError:
+                        pass
+                    if usb:
+                        t = time.monotonic()
+                        rescans = [t] + [t + d for d in SETTLE]
+                else:                                # a watcher: it only ever closes
+                    try:
+                        gone = not sock.recv(64)
+                    except OSError:
+                        gone = True
+                    if gone and sock in watchers:
+                        watchers.remove(sock)
+                        sock.close()
+            now = time.monotonic()
+            if now >= next_scan or any(t <= now for t in rescans):
+                board.scan()
+                rescans = [t for t in rescans if t > now]
+                next_scan = now + SCAN_EVERY
+    finally:
+        # Dark when the daemon stops: the status LED's line is pulled up and
+        # would light it as soon as nobody drives it.
+        board.set_status_led(False)
 
 
 def ask(request):
@@ -209,8 +386,10 @@ def main(argv):
         request = "status"
     elif len(argv) == 2 and argv[0] == "ring" and argv[1] in ("on", "off"):
         request = f"ring {argv[1]}"
+    elif len(argv) == 2 and argv[0] == "signal" and argv[1] in EVENTS:
+        request = f"signal {argv[1]}"
     else:
-        print("usage: nexus-board [ring on|off]", file=sys.stderr)
+        print(f"usage: nexus-board [ring on|off | signal {'|'.join(EVENTS)}]", file=sys.stderr)
         return 2
     try:
         reply = ask(request)
@@ -221,7 +400,7 @@ def main(argv):
         print(f"nexus-board: {reply['error']}", file=sys.stderr)
         return 1
     ring = {True: "on", False: "off", None: "no GPIO"}[reply["ring"]]
-    print(f"LED ring: {ring}")
+    print(f"LED ring: {ring} (state: {reply.get('state')})")
     for c in reply["cameras"]:
         print(f"{c['port']}: {'camera' if c['camera'] else '-'}")
     return 0

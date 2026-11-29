@@ -1,12 +1,12 @@
 [Unit]
-Description=Nexus Wi-Fi LED and Wi-Fi reset button
+Description=Nexus Wi-Fi reset button and status signals
 After=dbus.service
 
 [Service]
-# The board's pins (gpioinfo). The LED line is held by this service.
+# The board's pin (gpioinfo). The LEDs are nexus-board's; this service tells
+# it what to show.
 Environment=NEXUS_GPIO_CHIP=/dev/gpiochip4
 Environment=NEXUS_BUTTON_LINE=13
-Environment=NEXUS_LED_LINE=12
 Environment=NEXUS_RESET_HOLD=3
 ExecStart=/usr/lib/nexus-captive-portal/nexus-wifi-button
 Restart=on-failure

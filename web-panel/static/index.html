@@ -26,7 +26,7 @@
       <label for="user">Benutzername</label>
       <input id="user" name="user" value="tridex" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
       <label for="password">Passwort</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required data-password>
+      <input id="password" name="password" type="password" autocomplete="current-password" required data-password autocapitalize="off" autocorrect="off" spellcheck="false">
       <label class="check"><input type="checkbox" id="show-password" data-show-password> Passwort anzeigen</label>
       <p id="login-error" class="error" hidden></p>
       <div><button type="submit">Anmelden</button></div>
@@ -43,13 +43,15 @@
     <div class="card apps" id="apps" role="table" aria-label="Autoscoring-Software">
       <div class="empty">Lade …</div>
     </div>
+    <p class="hint small apps-hint">Empfohlen ist Autodarts. Du kannst aber auch eigene Autoscoring-Software
+       installieren: über „Befehl ausführen“ unten oder über die Konsole.</p>
 
     <h2>Board</h2>
     <div class="card" id="board-card">
       <div class="action">
         <div class="text">
           <strong id="ring-state">LED-Ring …</strong>
-          <span>Bleibt so, auch nach einem Neustart.</span>
+          <span>Nach einem Neustart ist er wieder an.</span>
         </div>
         <button type="button" id="ring-btn" disabled>…</button>
       </div>
@@ -66,7 +68,7 @@
     <form id="exec-form" class="card pad">
       <label for="command">Befehl hier einfügen</label>
       <textarea id="command" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false"
-                placeholder="z. B. den Befehl von autodarts.com/downloads"></textarea>
+                placeholder="z. B. den Befehl von der Autodarts-Seite"></textarea>
       <p class="hint small">Kopiere den Befehl von der Webseite des Herstellers und füge ihn hier ein
          (lange tippen → Einfügen, oder Strg+V). Er läuft als Benutzer <strong>nexus-software</strong>, ohne Administratorrechte.</p>
       <div><button type="submit">Ausführen</button></div>
@@ -123,6 +125,7 @@ function show(view) {
 }
 
 function showLogin(message) {
+  unwatchBoard();
   show("login");
   $("login-error").hidden = !message;
   $("login-error").textContent = message || "";
@@ -137,6 +140,7 @@ function showApp(user) {
   show("app");
   loadApps();
   loadBoard();
+  watchBoard();
   loadActions();
 }
 
@@ -146,22 +150,28 @@ $("show-password").addEventListener("change", (ev) => {
   $("password").type = ev.target.checked ? "text" : "password";
 });
 
-$("login-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const btn = ev.submitter;
-  btn.disabled = true;
+async function login(user, password) {
   showBusy("Anmelden …");
   try {
     const res = await fetch("api/login", {
       method: "POST",
       headers: { ...HDR, "Content-Type": "application/json" },
-      body: JSON.stringify({ user: $("user").value, password: $("password").value }),
+      body: JSON.stringify({ user, password }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return showLogin(data.error || "Anmeldung fehlgeschlagen.");
     showApp(data.user);
   } catch {
     showLogin("Nexus ist nicht erreichbar.");
+  }
+}
+
+$("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = ev.submitter;
+  btn.disabled = true;
+  try {
+    await login($("user").value, $("password").value);
   } finally {
     btn.disabled = false;
   }
@@ -173,6 +183,7 @@ $("logout").addEventListener("click", async (ev) => {
   $("result").hidden = true;
   $("command").value = "";
   clearTimeout(appsTimer);
+  unwatchBoard();
   showLogin();
 });
 
@@ -180,6 +191,22 @@ $("logout").addEventListener("click", async (ev) => {
 
 let ringOn = null;
 let boardTimer = null;
+let boardEvents = null;
+
+// Live view: the server pushes the board's status the moment it changes
+// (a camera plugged in or pulled). The poll below stays as a fallback.
+function watchBoard() {
+  if (boardEvents || !window.EventSource) return;
+  boardEvents = new EventSource("api/events");
+  boardEvents.addEventListener("board", (ev) => {
+    try { showBoard(JSON.parse(ev.data)); } catch { /* next event or poll */ }
+  });
+}
+
+function unwatchBoard() {
+  if (boardEvents) boardEvents.close();
+  boardEvents = null;
+}
 
 function showBoard(st, error) {
   ringOn = error || st.ring === null ? null : st.ring;
@@ -297,7 +324,9 @@ function appRow(st) {
 
   const name = el("div", "app-name");
   name.setAttribute("role", "cell");
-  name.append(el("strong", "", st.name));
+  const title = el("strong", "", st.name);
+  if (st.recommended) title.append(" ", el("em", "tag", "Empfohlen"));
+  name.append(title);
   if (st.installed && st.version) name.append(el("span", "", `Version ${st.version}`));
 
   const status = el("div", "app-status");
@@ -318,11 +347,21 @@ function appRow(st) {
   if (view.state === "missing") {
     text = el("p", "app-text");
     text.append(`${st.name} ist noch nicht installiert. `);
-    if (st.install_note) text.append(`${st.install_note} `);
-    if (st.install_url && /^https:\/\//.test(st.install_url)) {
-      const a = el("a", "", st.install_url.replace(/^https:\/\//, ""));
-      a.href = st.install_url; a.target = "_blank"; a.rel = "noopener";
-      text.append("Kopiere auf ", a, ` ${st.install_text || "den Installationsbefehl"} und füge ihn unten bei „Befehl ausführen“ ein.`);
+    if (st.auto_install) text.append("Nexus installiert es gerade selbst; das dauert einige Minuten und braucht Internet.");
+    else if (st.install_note) text.append(`${st.install_note} `);
+    // The user installs it: the panel only says where the command is.
+    if (st.auto_install) {
+      // nothing for the user to do
+    } else if (st.install_url && /^https:\/\//.test(st.install_url)) {
+      const link = (cls, label) => {
+        const a = el("a", cls, label);
+        a.href = st.install_url; a.target = "_blank"; a.rel = "noopener";
+        return a;
+      };
+      main.append(link("button", `${st.name}-Seite öffnen`));
+      text.append("Kopiere den Befehl auf der ", link("", `${st.name}-Seite`),
+                  st.install_text ? ` (${st.install_text})` : "",
+                  " und füge ihn unten bei „Befehl ausführen“ ein.");
     } else {
       text.append("Füge den Installationsbefehl des Herstellers unten bei „Befehl ausführen“ ein.");
     }
@@ -516,10 +555,23 @@ async function loadActions() {
 
 // ---- start ----
 
-fetch("api/session", { cache: "no-store" })
-  .then((res) => (res.ok ? res.json() : Promise.reject()))
-  .then((data) => showApp(data.user))
-  .catch(() => showLogin());
+// The QR code in the setup guide opens this page as http://nexus.local/#k=<password>
+// and logs in by itself. The password is in the part after "#", which the
+// browser never sends to a server; it is removed from the address at once.
+function loginFromLink() {
+  const key = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (!key) return false;
+  history.replaceState(null, "", location.pathname + location.search);
+  login($("user").value, key);
+  return true;
+}
+window.addEventListener("hashchange", loginFromLink);   // the page was already open
+if (!loginFromLink()) {
+  fetch("api/session", { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : Promise.reject()))
+    .then((data) => showApp(data.user))
+    .catch(() => showLogin());
+}
 </script>
 </body>
 </html>

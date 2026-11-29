@@ -3,13 +3,13 @@
 How the board gets onto Wi-Fi: if it boots and cannot join a known network, it
 opens its own hotspot. Any phone or laptop that joins it gets a captive portal
 listing nearby networks, picks one, enters the password, and the board joins.
-On a fresh board the portal first asks for the password of the admin account
-`tridex`, so no board ever runs with a default password.
+Or, without the portal: the phone's Wi-Fi QR code held in front of a camera.
 
 It is built on [comitup](https://github.com/davesteele/comitup), which is in
 Debian main — so the moving parts (hotspot, DHCP/DNS, firewall) get security
 updates through `apt`. The portal web app is our own (`lib/nexus-portal`):
-comitup's runs as root and has no place for the password step.
+comitup's runs as root, ours without privileges, and its last page leads on
+to the panel.
 
 ## Flow
 
@@ -21,8 +21,6 @@ boot
  no
  │
  └─> hotspot "Nexus-<nnn>" + portal at http://10.41.0.1/      Wi-Fi LED blinks slowly
-       │
-       ├─ tridex still locked ("*")? ── yes ──> set its password first
        │
        │  user picks network, enters password
        ▼
@@ -63,55 +61,88 @@ Wi-Fi. A phone's captive-portal window closes with the hotspot instead, so the
 address is also on the page before (`confirm.html`) for the user to type.
 Networks that block mDNS need the IP address from the router.
 
+## Setup by QR code
+
+The quick way, without the portal: while the hotspot is up,
+`nexus-wifi-qr.service` watches every camera for a Wi-Fi QR code, the one a
+phone shows under "share Wi-Fi" (`WIFI:T:WPA;S:<name>;P:<password>;;`). The
+user holds it in front of a camera; the LED ring flashes three times as soon
+as the code is read and lights up steadily once the Wi-Fi is connected, and
+comitup connects exactly as if name and
+password had been typed into the portal. If that fails, the hotspot comes
+back and the cameras are watched again (the same code is ignored for 90 s, so
+a wrong password does not loop).
+
+- The pictures are searched by `nexus-qr-scan` (python3-zbar), one process
+  per camera, only while the hotspot is up. It takes MJPEG pictures, 30 a
+  second, and searches most of them at half size (about 0.07 s on the CM3) and
+  every fifth at full size (0.2 s): a code held close is found at once, a
+  small or distant one a little later. `nexus-qr-scan --stats <device>`
+  prints the rate.
+- Programs that hold the cameras are stopped for that time and started again
+  afterwards: `NEXUS_QR_FREE_UNITS` in the unit, `nexus-autodarts.service` by
+  default.
+- The QR code carries the Wi-Fi only. The admin password is the board's own
+  (next section).
+
 ## Admin password
 
-The image ships `tridex` **locked** (`*` in `/etc/shadow`): no password
-matches, so nobody can log in to the panel, terminal or SSH with a password.
-Do not ship it *empty* instead: Debian's PAM accepts an empty password
-(`nullok`), so the web terminal would let anyone on the LAN in.
+Every board has its own password for the admin account `tridex`. The eMMC
+installer of [nexus-image-cm3](https://github.com/tridexdarts/nexus-image-cm3)
+makes it, writes its hash to `/etc/shadow` and to
+`/etc/nexus/factory-password-hash`, and records the password for the board's
+printed setup guide (as text and in the QR code that opens the panel).
 
-Who does what:
+Nothing in this package sets a password: the portal and the QR code are for
+the Wi-Fi only. The user changes the password with `passwd` in the terminal,
+nowhere else, and the reset below goes back to the one from the installer.
 
-| Part | Runs as | Can |
-|---|---|---|
-| `nexus-portal` (comitup-web.service) | `nexus-portal`, only `CAP_NET_BIND_SERVICE`, reachable only from `10.41.0.0/24` | serve the pages, call comitup over D-Bus, talk to the helper socket |
-| `nexus-initpw` (nexus-initpw.socket → `nexus-initpw@.service`) | root, sandboxed, no network | report whether `tridex` has a password; set it **only while it is `*`, `!` or empty** |
+An image written straight to an SD card ships `tridex` **locked** (`*` in
+`/etc/shadow`) and without that file: nobody can log in until a password is
+put on the card (see the image's README). Do not ship it *empty* instead:
+Debian's PAM accepts an empty password (`nullok`), so the web terminal would
+let anyone on the LAN in.
 
-The account name is fixed in the helper, never sent by the client, and a set
-password cannot be changed through it. Only group `nexus-portal` may connect
-to `/run/nexus-initpw.sock`. Rules: 8–128 characters, no control characters.
-`/confirm` and `/connect` refuse until the password is set, so the step cannot
-be skipped by typing a URL. A board that already knows a Wi-Fi network never
-shows the portal, so it keeps `tridex` locked until the Wi-Fi reset below.
+## Ethernet
 
-Changing a known password: `passwd` in the web terminal.
+A board with a network cable that leads to the internet needs no Wi-Fi, and
+gets no hotspot: `lib/nexus-comitup` keeps comitup from opening it while an
+Ethernet connection with a gateway is up (`lib/nexus_net.py`,
+NetworkManager). The board is reachable on that network, Autodarts runs and
+keeps the cameras, and the LEDs show "connected".
+
+Pulling the cable brings the hotspot up within seconds, as long as no Wi-Fi
+is connected: that is how to set up Wi-Fi later. Plugging it in closes the
+hotspot again. A saved Wi-Fi keeps being used next to the cable. A cable
+without a gateway (straight to a computer that shares nothing) does not
+count.
 
 ## Wi-Fi LED and reset button
 
-`nexus-wifi-button.service` owns two GPIOs (pins in the unit's `Environment=`):
+`nexus-wifi-button.service` owns the reset button (pin in the unit's
+`Environment=`, `gpiochip4` 13, GPIO4_B5, 0 = pressed) and knows comitup's
+state. The lights are nexus-board's: the status LED (`gpiochip4` 12,
+GPIO4_B4) and the 12 V LED ring show the same, flash for flash, and this
+service tells nexus-board what ([board/](../board/README.md#status-signals-on-the-led-ring)).
 
-| | Line | Level |
-|---|---|---|
-| Wi-Fi reset button | `gpiochip4` 13 (GPIO4_B5) | 0 = pressed |
-| Wi-Fi LED | `gpiochip4` 12 (GPIO4_B4) | 1 = on |
-
-| LED | Meaning |
+| Status LED and LED ring | Meaning |
 |---|---|
+| off | starting, or connecting |
 | slow blink (1 s / 1 s) | hotspot up, setup needed |
-| on | connected to Wi-Fi |
-| off | connecting, or comitup not running; also while the button is held |
-| fast blink | button held 3 s: release now to reset |
+| three quick flashes | confirmation: a Wi-Fi QR code was read, or the button was held 3 s (release now to reset) |
+| on | connected to Wi-Fi (the ring can be switched off in the panel; the LED stays on) |
 
-**Forgotten password:** hold the button until the LED blinks fast (3 s; also
+**Forgotten password:** hold the button until the LED flashes three times (3 s; also
 works when held while the board boots, it then takes longer), release.
-`nexus-access-reset.service` then locks `tridex` again (`*`), deletes its
+`nexus-access-reset.service` then puts `tridex` back to the board's own
+password (on a board without one the password stays), deletes its
 `~/.ssh/authorized_keys`, deletes every saved Wi-Fi network and reboots. The
-board comes up in the hotspot and the portal asks for a new password, as on a
-new board. A shorter press does nothing. Autodarts and eth0 are not touched.
+board comes up in the hotspot, as a new board. A shorter press does nothing. Autodarts and eth0 are not touched.
 As root, `nexus-access-reset` does the same by hand.
 
-Both lines belong to the service: `sudo systemctl stop nexus-wifi-button`
-before testing them with `gpioset`/`gpioget`.
+The button line belongs to this service and the LED lines to nexus-board:
+stop the one concerned (`sudo systemctl stop nexus-wifi-button` or
+`nexus-board`) before testing a line with `gpioset`/`gpioget`.
 
 ## Contents
 
@@ -123,15 +154,15 @@ Packaged as `nexus-captive-portal` (see [packaging/apt/](../packaging/apt/README
 | `etc/dns-hotspot.conf` | `/usr/share/nexus/dns-hotspot.conf`, linked from `/usr/share/comitup/dns/dns-hotspot.conf` | The hotspot's DNS and DHCP (dnsmasq): every name is the portal, every other question is answered "no such record" at once |
 | `templates/` | `/usr/share/nexus/comitup-templates/` | Portal pages (German) and CSS |
 | `lib/nexus-portal` | `/usr/lib/nexus-captive-portal/` | Portal web app (Flask), unprivileged |
-| `lib/nexus-initpw` | `/usr/lib/nexus-captive-portal/` | Root helper: first password of `tridex` only |
 | `lib/nexus-wifi-button` | `/usr/lib/nexus-captive-portal/` | Wi-Fi LED and reset button |
-| `bin/nexus-access-reset` | `/usr/sbin/` | Lock `tridex`, delete its SSH keys and saved Wi-Fi, reboot |
+| `lib/nexus-wifi-qr`, `lib/nexus-qr-scan` | `/usr/lib/nexus-captive-portal/` | Wi-Fi setup by QR code: the service, and its scanner (one per camera) |
+| `bin/nexus-access-reset` | `/usr/sbin/` | `tridex` back to the factory password, delete its SSH keys and saved Wi-Fi, reboot |
 | `systemd/comitup-web.service.d/nexus-portal.conf` | `/usr/lib/systemd/system/…` | comitup-web runs `nexus-portal` as user `nexus-portal` |
-| `systemd/nexus-initpw.socket`, `nexus-initpw@.service` | `/usr/lib/systemd/system/` | Helper socket (group `nexus-portal`), one root instance per request |
+| `systemd/nexus-wifi-qr.service` | `/usr/lib/systemd/system/` | Enabled |
 | `systemd/nexus-wifi-button.service` | `/usr/lib/systemd/system/` | Enabled; GPIO pins in `Environment=` |
+
 | `systemd/nexus-access-reset.service` | `/usr/lib/systemd/system/` | Not enabled, never started by package scripts |
 
-The user `nexus-portal` comes from `debian/nexus-captive-portal.sysusers`.
 The package's maintainer scripts ([debian/](../debian/)) divert comitup's own
 `/etc/comitup.conf` and hand wlan0 to NetworkManager — details in
 [packaging/apt/README.md](../packaging/apt/README.md#what-the-captive-portal-package-does-to-the-system).
@@ -161,8 +192,6 @@ and wording freely; keep the contract with the app:
 
 | Page | Gets | Must send |
 |---|---|---|
-| `password.html` | `user`, `error` (message or none), `min_length` | `POST password` with `password` and `password2` |
-| all pages | `first_setup`: password set through the portal since it started, so the Wi-Fi pages are step 2 of 2 | — |
 | `index.html` | `points`: list of `ssid`, `ssid_encoded`, `security`, `strength` (%) | links to `confirm?ssid=<ssid_encoded>&encrypted=<security>` |
 | `confirm.html` | `ssid`, `ssid_encoded`, `encrypted`, `mode` (`single`/`router`), `panel_urls` | `POST connect` with `ssid` (URL-encoded) and `password` |
 | `connect.html` | `ssid`, `panel_urls` (panel addresses, best first), `panel_port`, `hostname`, `apname` | — |
@@ -215,7 +244,7 @@ upstream changed that API, `lib/nexus-portal` needs adjusting.
 
 ```bash
 journalctl -u comitup -u comitup-web -f     # comitup and the portal
-journalctl -u 'nexus-initpw@*'              # password helper
+journalctl -u nexus-wifi-qr                 # Wi-Fi QR code from the cameras
 journalctl -u nexus-wifi-button -t nexus-access-reset   # button, LED, reset
 comitup-cli                                 # state, saved networks, delete them
 nmcli connection show                       # what NetworkManager has saved
@@ -224,5 +253,4 @@ nmcli connection show                       # what NetworkManager has saved
 For detail in `/var/log/comitup.log`, set `verbose: 1` in `/usr/share/nexus/comitup.conf` on the board and `systemctl restart comitup` (the next package upgrade resets it).
 To force the hotspot again, delete the saved Wi-Fi with `comitup-cli` (or
 `nmcli connection delete <name>`) and reboot — or use the reset button, which
-also locks `tridex`. To test the password step on a board: `sudo usermod -p '*' tridex`;
-the portal notices the change with the next page.
+also puts `tridex` back to its factory password.

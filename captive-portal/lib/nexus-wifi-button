@@ -1,26 +1,36 @@
 #!/usr/bin/python3
-"""Wi-Fi LED and Wi-Fi reset button of the Nexus board.
+"""Wi-Fi reset button of the Nexus board, and what its LEDs show.
 
-LED (follows comitup's state, asked over D-Bus every 2 s):
-    slow blink (1 s on, 1 s off)   hotspot up, setup needed
-    on                             connected to Wi-Fi
-    off                            connecting, or comitup not running
-    off while the button is held, then fast blink after HOLD seconds:
-                                   reset armed, release to reset
+This program watches the button and comitup's state (asked over D-Bus every
+2 s) and reports both to nexus-board, which holds the pins of the 12 V LED
+ring and of the status LED and decides what they show (its state machine,
+see nexus-board; events go to its socket as "signal <event>"):
+
+    off        connecting to a Wi-Fi; a reset is running
+    hotspot    the setup hotspot is up, and the board has no network
+    connected  on the Wi-Fi, or on a network by cable (nexus-comitup opens no
+               hotspot then: nothing needs setting up)
+    confirm    the button was held long enough: release to reset
+               (nexus-wifi-qr sends the same when it read a QR code)
+
+The Wi-Fi is reported every two seconds, changed or not: nexus-board ignores
+events while it shows a confirmation, and may have been restarted. "confirm"
+is sent once per hold. Once a reset has started only "off" is reported, so
+the LEDs stay dark until the board has restarted.
 
 Holding the button for HOLD seconds and then releasing it starts
-nexus-access-reset.service: admin account locked again, its SSH keys and
-all saved Wi-Fi networks deleted, reboot into the setup hotspot. A shorter
-press does nothing. The button also counts when it is already held while
-the board boots.
+nexus-access-reset.service: admin account back to its factory password, its
+SSH keys and all saved Wi-Fi networks deleted, reboot into the
+setup hotspot. A shorter press does nothing. The button also counts when it
+is already held while the board boots.
 
-Pins come from the environment (see nexus-wifi-button.service). Both lines
-belong to this process while it runs: stop the service before driving the
-LED by hand with gpioset.
+The button's pin comes from the environment (see nexus-wifi-button.service).
+Without nexus-board there is no light, the button works all the same.
 """
 
 import logging
 import os
+import socket
 import sys
 import time
 
@@ -28,15 +38,18 @@ import dbus
 import gpiod
 from gpiod.line import Direction, Value
 
+from nexus_net import wired              # next to this file
+
 CHIP = os.environ.get("NEXUS_GPIO_CHIP", "/dev/gpiochip4")
 BUTTON = int(os.environ.get("NEXUS_BUTTON_LINE", "13"))
-LED = int(os.environ.get("NEXUS_LED_LINE", "12"))
 HOLD = float(os.environ.get("NEXUS_RESET_HOLD", "3"))
 
 TICK = 0.05          # main loop period
 DEBOUNCE = 3         # ticks the button must read the same before it counts
 STATE_EVERY = 2.0    # seconds between comitup state queries
 RESET_UNIT = "nexus-access-reset.service"
+BOARD_SOCKET = "/run/nexus-board.sock"   # nexus-board: the LED ring
+RING_EVERY = 2.0     # seconds between reports of the Wi-Fi to nexus-board
 
 log = logging.getLogger("nexus-wifi-button")
 
@@ -59,20 +72,48 @@ class Comitup:
             return None
 
 
+
 def start_reset(bus):
     systemd = bus.get_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
     manager = dbus.Interface(systemd, "org.freedesktop.systemd1.Manager")
     manager.StartUnit(RESET_UNIT, "replace")
 
 
-def led_wanted(now, wifi_state, pressed, armed):
-    if armed:
-        return int(now * 10) % 2 == 0        # 100 ms on, 100 ms off
-    if pressed:
-        return False
-    if wifi_state == "HOTSPOT":
-        return int(now) % 2 == 0             # 1 s on, 1 s off
-    return wifi_state == "CONNECTED"
+class Ring:
+    """Reports to nexus-board, which drives the LED ring and the status LED. Without
+    nexus-board (not installed, not running) nothing happens."""
+
+    def __init__(self):
+        self.sent = None
+        self.sent_at = 0.0
+
+    def send(self, name):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(0.5)         # while this waits, the button is not read
+                s.connect(BOARD_SOCKET)
+                s.sendall(f"signal {name}\n".encode())
+                s.recv(256)
+        except OSError:
+            pass
+
+    def show(self, now, wifi_state, armed, resetting=False, cable=False):
+        if armed:
+            name = "confirm"              # three flashes: release now
+        elif resetting:
+            name = "off"                  # dark until the board has restarted
+        elif wifi_state == "CONNECTED" or (cable and wifi_state):
+            name = "connected"            # status LED on, ring as set (on after a start)
+        elif wifi_state == "HOTSPOT":
+            name = "hotspot"
+        elif wifi_state == "CONNECTING":
+            name = "off"
+        else:
+            return                        # comitup not there (yet): leave the ring alone
+        # "confirm" once per hold, or the flashes would start over.
+        if name != self.sent or (name != "confirm" and now - self.sent_at >= RING_EVERY):
+            self.send(name)
+            self.sent, self.sent_at = name, now
 
 
 def main():
@@ -89,19 +130,18 @@ def main():
         config={
             # Reads 0 while pressed: active-low, so ACTIVE means pressed.
             BUTTON: gpiod.LineSettings(direction=Direction.INPUT, active_low=True),
-            LED: gpiod.LineSettings(direction=Direction.OUTPUT,
-                                    output_value=Value.INACTIVE),
         },
     )
-    log.info("watching %s line %d (button), driving line %d (LED)", CHIP, BUTTON, LED)
+    log.info("watching %s line %d (button)", CHIP, BUTTON)
 
     pressed = False          # debounced button state
     raw_streak = 0
     pressed_since = None
     armed = False
-    wifi_state = wifi.state()
+    resetting = False        # the reset runs: the board is about to restart
+    wifi_state, cable = wifi.state(), wired(bus)
     next_state = time.monotonic() + STATE_EVERY
-    led = None
+    ring = Ring()
 
     with lines:
         while True:
@@ -118,6 +158,7 @@ def main():
                         log.info("button released after reset hold: starting %s", RESET_UNIT)
                         try:
                             start_reset(bus)
+                            resetting = True
                         except dbus.exceptions.DBusException as e:
                             log.error("could not start %s: %s", RESET_UNIT, e)
                     pressed_since, armed = None, False
@@ -127,13 +168,10 @@ def main():
                 log.info("button held %g s: reset armed, release to reset", HOLD)
 
             if now >= next_state:
-                wifi_state = wifi.state()
+                wifi_state, cable = wifi.state(), wired(bus)
                 next_state = now + STATE_EVERY
 
-            want = led_wanted(now, wifi_state, pressed, armed)
-            if want != led:
-                lines.set_value(LED, Value.ACTIVE if want else Value.INACTIVE)
-                led = want
+            ring.show(now, wifi_state, armed, resetting, cable)
 
             time.sleep(TICK)
 

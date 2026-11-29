@@ -1,5 +1,5 @@
-# Holds the LED ring and camera port LED lines: restores the ring's last
-# state at boot (on for a new board), lights each port's LED while a camera
+# Holds the LED ring, the status LED and the camera port LED lines: shows the
+# board's state on ring and status LED, lights each port's LED while a camera
 # is plugged in, and answers on nexus-board.socket.
 [Unit]
 Description=Nexus board LEDs (LED ring, camera ports)
@@ -10,10 +10,13 @@ After=nexus-board.socket
 # The board's pins (gpioinfo): gpiochip4, 1 = LED on.
 Environment=NEXUS_GPIO_CHIP=/dev/gpiochip4
 Environment=NEXUS_LEDRING_LINE=8
+# The status LED next to the Wi-Fi button; shows the same as the ring. On the
+# Nexus image it is a kernel LED (device tree overlay), else this GPIO line.
+Environment=NEXUS_STATUS_LED=/sys/class/leds/nexus-status
+Environment=NEXUS_STATUS_LED_LINE=12
 # <label>=<USB controller(s) the port is wired to>:<LED line>, see nexus-board
 Environment="NEXUS_CAMERA_PORTS=USB 1=fd000000.usb:10,USB 2=fd880000.usb+fd8c0000.usb:11,USB 3=fd800000.usb+fd840000.usb:9"
 ExecStart=/usr/sbin/nexus-board daemon
-StateDirectory=nexus-board
 Restart=on-failure
 RestartSec=3
 
@@ -26,12 +29,16 @@ PrivateNetwork=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectKernelTunables=yes
+# ... which makes /sys read-only; the status LED is written there.
+ReadWritePaths=-/sys/devices/platform/nexus-leds
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-RestrictAddressFamilies=AF_UNIX
+# AF_NETLINK: the kernel's device events (uevents), to see a camera being
+# plugged in at once. PrivateNetwork stays: uevents still arrive.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

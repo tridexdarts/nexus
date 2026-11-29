@@ -5,6 +5,8 @@ web-panel/nexus-autodarts.service usr/lib/systemd/system
 web-panel/actions.json usr/share/nexus-panel
 # The scoring programs the panel controls (Autodarts, …).
 web-panel/apps.json usr/share/nexus-panel
+# Installs and switches the programs of apps.d drop-in files.
+web-panel/nexus-apps-sync.service usr/lib/systemd/system
 # The panel on port 80 (http://nexus.local/): an nftables redirect to 8080.
 web-panel/nexus-panel-port80.service usr/lib/systemd/system
 web-panel/port80.nft usr/share/nexus-panel

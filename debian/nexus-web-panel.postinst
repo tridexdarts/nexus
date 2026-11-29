@@ -10,11 +10,17 @@ if [ "$1" = configure ]; then
         install -d -m 0755 /etc/nexus
         install -m 0644 /usr/share/nexus-panel/actions.json /etc/nexus/actions.json
     fi
-
-    # Leftovers of the old web-panel/install.sh; the package now lives in /usr.
-    rm -rf /usr/local/lib/nexus-panel /usr/local/share/nexus-panel
 fi
 
 #DEBHELPER#
+
+# Scoring programs that install by themselves (apps.d): after this package's
+# own installation and whenever another package drops an entry. Not waited
+# for: an installation can take minutes, and dpkg must not.
+if [ "$1" = configure ] || [ "$1" = triggered ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl --no-block restart nexus-apps-sync.service || true
+    fi
+fi
 
 exit 0

@@ -1,3 +1,69 @@
+nexus (0.2.4) UNRELEASED; urgency=medium
+
+  * nexus-captive-portal: Wi-Fi setup by QR code. While the setup hotspot is
+    up, nexus-wifi-qr watches the cameras for the Wi-Fi QR code a phone
+    shows ("share Wi-Fi") and connects to that network; Autodarts is
+    stopped for that time so the cameras are free.
+  * nexus-board, nexus-captive-portal: the 12 V LED ring shows the state of
+    the board: off while starting and connecting, slow blinking in the
+    setup hotspot, three quick flashes as a confirmation (a QR code was
+    read, the reset button was held long enough), steadily on once the
+    Wi-Fi is connected.
+  * nexus-board: the ring's on/off setting is no longer kept across
+    restarts; the board always starts with it on.
+  * nexus-board, nexus-captive-portal: the status LED on the board shows
+    exactly what the ring shows; nexus-board drives both. It no longer
+    blinks for as long as the reset button is held. Where the image offers
+    it as a kernel LED (/sys/class/leds/nexus-status) it is driven through
+    that and stays dark while the system starts and stops.
+  * nexus-board: a camera plugged in or pulled is seen within milliseconds
+    (kernel device events instead of a look every second).
+  * nexus-web-panel: the board card follows at once: the panel passes
+    nexus-board's changes on as server-sent events (/api/events).
+  * nexus-captive-portal: boards installed with the eMMC installer have a
+    password of their own; the Wi-Fi reset button goes back to it instead
+    of locking the account (/etc/nexus/factory-password-hash).
+  * nexus-web-panel: http://nexus.local/#k=<password> logs in by itself, for
+    the QR code in the setup guide.
+  * nexus-captive-portal, nexus-web-panel: password fields no longer let a
+    phone capitalise or correct what is typed while "Passwort anzeigen" is
+    ticked.
+  * nexus-board: the LED ring and the status LED are driven by one state
+    machine that is in exactly one state at a time (start, off, setup,
+    confirm, hold, on) and changes it on events (off, hotspot, connected,
+    confirm) and by time. It replaces signals that overlaid each other,
+    expired and were queued. After the three flashes of a reset the LEDs
+    now stay off until the board has restarted. The socket's status has
+    "state" instead of "signal".
+  * nexus-captive-portal: the Wi-Fi QR code is found several times faster.
+    An own scanner (nexus-qr-scan, python3-zbar) replaces zbarcam: it takes
+    MJPEG pictures and searches most of them at half size, about 9
+    pictures a second instead of 4.
+  * nexus-captive-portal: simpler. Every board has its password from the
+    installer, so the portal no longer sets one: the password page and the
+    root helper (nexus-initpw.socket) are gone. A reset leaves the password
+    of a board without a factory password alone instead of locking the
+    account.
+  * A board on a network by cable (Ethernet with a gateway) counts as
+    connected: no setup hotspot, the LEDs do not blink for a setup, and
+    Autodarts keeps the cameras. Pulling the cable opens the hotspot as
+    long as no Wi-Fi is connected.
+  * Removed the migrations from the install.sh scripts and from 0.1.0, and
+    the panel's addresses from before 0.2.2 (/api/autodarts).
+  * nexus-web-panel: an interface for scoring software that Nexus installs
+    by itself: drop-in files in /usr/share/nexus-panel/apps.d and
+    /etc/nexus/apps.d with an install command (auto_install) and the
+    programs it takes over from (replaces); nexus-apps-sync.service runs
+    them at start and after package installations.
+  * nexus-captive-portal: a text field that gets the focus is scrolled to
+    the middle of what the on-screen keyboard leaves of the screen.
+  * nexus-web-panel: while Autodarts is not installed, a button opens the
+    Autodarts page and the text says which command to copy (the headless
+    version, at the bottom of the page). Autodarts is marked as recommended;
+    a line says that other software can be installed as well.
+
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 21:00:00 +0100
+
 nexus (0.2.3) trixie; urgency=medium
 
   * nexus-captive-portal: the setup looks and behaves like an app: fixed

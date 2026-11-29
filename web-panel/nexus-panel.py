@@ -27,6 +27,8 @@ preflight that this server never answers)
   POST /api/apps/<id>/<op>   start|stop|restart|enable|disable|remove-app-service
                           (JSON), update (streamed)
   GET  /api/board         {"ring", "cameras"} from nexus-board
+  GET  /api/events        the same as server-sent events ("board"), sent
+                          again the moment nexus-board reports a change
   POST /api/board/ring    {"on": bool} switches the LED ring
 The streamed endpoints send the output as text/plain, then
 "\\x1e" + {"exit": <code>} as the last record.
@@ -45,6 +47,7 @@ import os
 import pwd
 import re
 import secrets
+import select
 import shlex
 import signal
 import socket
@@ -182,8 +185,8 @@ def software_popen_args():
 # -- Scoring software (Autodarts, …) -------------------------------------------
 #
 # Every program the panel controls is one entry in apps.json, and all of them
-# are handled alike: installed by its own installer pasted into the command
-# box (into the home of nexus-software, no service), run by a system unit
+# are handled alike: installed by the user, who pastes the vendor's install
+# command into the command box (the panel never installs one by itself) (into the home of nexus-software, no service), run by a system unit
 # shipped next to this panel (User=nexus-software), started, stopped and
 # enabled here. Adding another scoring program is a new entry plus its unit.
 #
@@ -198,18 +201,60 @@ def software_popen_args():
 #                 the panel does not start a second copy (optional)
 #   install_note, install_url, install_text   shown while it is not installed:
 #                 why the user installs it, and where the command is (optional)
+#   recommended   true: marked "Empfohlen" in the panel (optional)
+#
+# More programs come from drop-in files, APPS_DIRS/*.json (one entry or a list
+# of entries each; a later file replaces an entry with the same id). They are
+# the interface for programs that Nexus installs by itself: a package (an
+# update of this one, or another) drops a file and its unit, and
+# nexus-apps-sync.service (this program with --sync-apps) does the rest.
+# Only for drop-in entries:
+#
+#   auto_install  shell command, run as nexus-software while the binary does
+#                 not exist: at every start of the board and after every
+#                 package installation, until it worked
+#   replaces      ids of other entries (or unit names): once this program is
+#                 installed they are stopped and disabled, once, and this one
+#                 takes over their autostart and, if one was running, starts
+#
+# Autodarts has neither: it must be installed by the user.
 
 APP_REQUIRED = ("id", "name", "unit", "binary")
-APP_PUBLIC = ("id", "name", "port", "install_note", "install_url", "install_text")
+APP_PUBLIC = ("id", "name", "port", "install_note", "install_url", "install_text",
+              "recommended")
+APPS_DIRS = ("/usr/share/nexus-panel/apps.d", "/etc/nexus/apps.d")
+APPS_STATE = "/var/lib/nexus-apps"        # what --sync-apps has done already
 
 _version_cache = {}
 
 
-def load_apps(path):
+def load_apps(path, dirs=APPS_DIRS):
     with open(path, encoding="utf-8") as f:
         entries = json.load(f)
+    for a in entries:                    # only drop-ins may install by themselves
+        if isinstance(a, dict) and ("auto_install" in a or "replaces" in a):
+            raise ValueError(f"{path}: auto_install and replaces belong in a drop-in file")
+    for directory in dirs:
+        for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(directory, name), encoding="utf-8") as f:
+                    more = json.load(f)
+                more = more if isinstance(more, list) else [more]
+                load_apps_check(more)
+                entries = entries + more
+            except (OSError, ValueError) as e:   # one bad drop-in must not take the rest along
+                print(f"nexus-panel: {directory}/{name}: {e}", flush=True)
+    load_apps_check(entries)
+    return {a["id"]: a for a in entries}
+
+
+def load_apps_check(entries):
     apps = {}
     for a in entries:
+        if not isinstance(a, dict):
+            raise ValueError("app entry is not an object")
         for key in APP_REQUIRED:
             if not isinstance(a.get(key), str) or not a[key]:
                 raise ValueError(f"app entry without {key!r}")
@@ -217,8 +262,68 @@ def load_apps(path):
             raise ValueError(f"bad app id {a['id']!r}")
         if not re.fullmatch(r"[A-Za-z0-9@_.:-]+\.service", a["unit"]):
             raise ValueError(f"bad unit {a['unit']!r}")
+        if not isinstance(a.get("auto_install", ""), str):
+            raise ValueError("auto_install is not a string")
+        replaces = a.get("replaces", [])
+        if not isinstance(replaces, list) or not all(isinstance(r, str) and r for r in replaces):
+            raise ValueError("replaces is not a list of names")
         apps[a["id"]] = a
     return apps
+
+
+def apps_signature(path, dirs=APPS_DIRS):
+    """Changes whenever the app files do: the panel then reads them again."""
+    sig = []
+    for p in (path, *dirs):
+        try:
+            sig.append((p, os.stat(p).st_mtime_ns))
+            if os.path.isdir(p):
+                sig += [(n, os.stat(os.path.join(p, n)).st_mtime_ns) for n in sorted(os.listdir(p))]
+        except OSError:
+            sig.append((p, None))
+    return sig
+
+
+def sync_apps(apps):
+    """nexus-apps-sync.service: install what installs by itself, and let it
+    take over from the programs it replaces. Returns the exit status."""
+    failed = False
+    for app in apps.values():
+        if app.get("auto_install") and not os.path.exists(app["binary"]):
+            print(f"{app['id']}: installing ({app['auto_install']})", flush=True)
+            try:
+                r = subprocess.run(["/bin/bash", "-c", app["auto_install"]], stdin=subprocess.DEVNULL,
+                                   timeout=3000, **software_popen_args())
+                code = r.returncode
+            except (OSError, subprocess.SubprocessError, KeyError) as e:
+                print(f"{app['id']}: {e}", flush=True)
+                code = 1
+            if code != 0 or not os.path.exists(app["binary"]):
+                print(f"{app['id']}: installation failed (exit {code}), trying again later", flush=True)
+                failed = True
+                continue
+            print(f"{app['id']}: installed", flush=True)
+        if not app.get("replaces") or not os.path.exists(app["binary"]):
+            continue
+        enable = start = False
+        for old in app["replaces"]:
+            marker = os.path.join(APPS_STATE, f"{app['id']}.replaced.{old}")
+            if os.path.exists(marker):
+                continue                 # once: the user may switch back in the panel
+            unit = old if old.endswith(".service") else apps.get(old, {}).get("unit")
+            if unit and unit != app["unit"]:
+                enable |= systemctl("is-enabled", unit)[1] == "enabled"
+                start |= systemctl("is-active", unit)[1] in ("active", "activating")
+                systemctl("disable", "--now", unit)
+                print(f"{app['id']}: takes over from {old} ({unit})", flush=True)
+            os.makedirs(APPS_STATE, exist_ok=True)
+            with open(marker, "w", encoding="ascii"):
+                pass
+        if enable:
+            systemctl("enable", app["unit"])
+        if start:
+            systemctl("start", "--no-block", app["unit"])
+    return 1 if failed else 0
 
 
 def systemctl(*args):
@@ -258,6 +363,7 @@ def app_status(app):
     installed = os.path.exists(app["binary"])
     st = {k: app.get(k) for k in APP_PUBLIC}
     st.update({
+        "auto_install": bool(app.get("auto_install")),
         "installed": installed,
         "version": app_version(app) if installed else None,
         "enabled": systemctl("is-enabled", app["unit"])[1] == "enabled",
@@ -315,6 +421,20 @@ def board(request):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "nexus-panel"
+    apps_file: str
+    _apps = ({}, None)                   # the entries, and the files' signature then
+
+    @property
+    def apps(self):
+        """The programs; read again when a file changed (a new drop-in)."""
+        sig = apps_signature(self.apps_file)
+        if sig != Handler._apps[1]:
+            try:
+                Handler._apps = (load_apps(self.apps_file), sig)
+            except (OSError, ValueError) as e:   # the rest of the panel still works
+                print(f"nexus-panel: {self.apps_file}: {e}", flush=True)
+                Handler._apps = ({}, sig)
+        return Handler._apps[0]
     static_dir: Path
     actions_file: str
 
@@ -367,8 +487,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"user": user})
             if path == "/api/apps":
                 return self.send_json(200, [app_status(a) for a in self.apps.values()])
-            if path == "/api/autodarts" and "autodarts" in self.apps:   # up to 0.2.1
-                return self.send_json(200, app_status(self.apps["autodarts"]))
+            if path == "/api/events":
+                return self.events()
             if path == "/api/board":
                 st = board("status")
                 if isinstance(st, str):
@@ -427,10 +547,9 @@ class Handler(BaseHTTPRequestHandler):
             label = f"exec by {user} as {SOFTWARE_USER}: {command!r}"
             return self.run(["/bin/bash", "-c", command], software_popen_args(), label, DEFAULT_TIMEOUT)
 
-        # /api/autodarts/<op> is the address up to 0.2.1.
-        m = re.fullmatch(r"/api/(?:apps/([a-z0-9-]+)|(autodarts))/([a-z-]+)", path)
-        if m and (m.group(1) or m.group(2)) in self.apps:
-            return self.app_op(user, self.apps[m.group(1) or m.group(2)], m.group(3))
+        m = re.fullmatch(r"/api/apps/([a-z0-9-]+)/([a-z-]+)", path)
+        if m and m.group(1) in self.apps:
+            return self.app_op(user, self.apps[m.group(1)], m.group(2))
 
         if path == "/api/board/ring":
             body = self.read_json()
@@ -499,6 +618,46 @@ class Handler(BaseHTTPRequestHandler):
         if code != 0:
             return self.send_json(500, {"error": out or f"systemctl {op} fehlgeschlagen"})
         return self.send_json(200, {"ok": True, "message": out})
+
+    def events(self):
+        """Server-sent events: nexus-board's status now and on every change
+        (a camera plugged in or pulled, the ring switched), so the page shows
+        it at once instead of at its next poll. One nexus-board "watch"
+        connection per open page; ends when either side closes."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        board_sock = None
+        try:
+            try:
+                board_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                board_sock.settimeout(10)
+                board_sock.connect(BOARD_SOCKET)
+                board_sock.sendall(b"watch\n")
+            except OSError:
+                board_sock = None             # no nexus-board: only keep the stream open
+            buf = b""
+            while True:
+                ready = select.select([board_sock], [], [], 15)[0] if board_sock else (time.sleep(15), [])[1]
+                if ready:
+                    data = board_sock.recv(4096)
+                    if not data:
+                        break                 # nexus-board restarted: the page reconnects
+                    buf += data
+                    *lines, buf = buf.split(b"\n")
+                    for line in lines:
+                        if line.strip():
+                            self.wfile.write(b"event: board\ndata: " + line.strip() + b"\n\n")
+                else:
+                    self.wfile.write(b": keep-alive\n\n")   # also notices a page that is gone
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            if board_sock:
+                board_sock.close()
 
     def login(self):
         ip = self.client_address[0]
@@ -590,15 +749,15 @@ def main():
     p.add_argument("--actions", default="/etc/nexus/actions.json")
     p.add_argument("--static", default=str(Path(__file__).resolve().parent / "static"))
     p.add_argument("--apps", default="/usr/share/nexus-panel/apps.json")
+    p.add_argument("--sync-apps", action="store_true",
+                   help="install and switch the programs of the drop-in files, then exit")
     args = p.parse_args()
+    if args.sync_apps:
+        raise SystemExit(sync_apps(load_apps(args.apps)))
 
     Handler.static_dir = Path(args.static).resolve()
     Handler.actions_file = args.actions
-    try:
-        Handler.apps = load_apps(args.apps)
-    except (OSError, ValueError) as e:   # the rest of the panel still works
-        print(f"nexus-panel: {args.apps}: {e}", flush=True)
-        Handler.apps = {}
+    Handler.apps_file = args.apps
     server = ThreadingHTTPServer(("", args.port), Handler)
     server.daemon_threads = True
     print(f"nexus-panel on port {args.port}, actions from {args.actions}", flush=True)

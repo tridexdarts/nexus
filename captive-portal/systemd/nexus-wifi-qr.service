@@ -1,0 +1,38 @@
+[Unit]
+Description=Nexus Wi-Fi setup by QR code (cameras, while the setup hotspot is up)
+After=dbus.service comitup.service nexus-board.service
+
+[Service]
+# <units> that hold the cameras and are stopped while the hotspot is up
+Environment=NEXUS_QR_FREE_UNITS=nexus-autodarts.service
+ExecStart=/usr/lib/nexus-captive-portal/nexus-wifi-qr
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=nexus-wifi-qr
+RuntimeDirectoryPreserve=yes
+
+# Root, to stop and start the units above; otherwise it reads cameras and
+# talks D-Bus (comitup, systemd) and to nexus-board's socket.
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+CapabilityBoundingSet=
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

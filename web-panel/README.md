@@ -26,6 +26,12 @@ Sessions are an in-memory cookie (HttpOnly, SameSite=Strict): logged out
 after 30 minutes idle, 12 hours at most, and on every service restart.
 5 wrong passwords from one address lock it out for 5 minutes.
 
+**Login by link.** `http://nexus.local/#k=<password>` logs in as `tridex`
+with that password, without the form: this is what the QR code in the
+board's printed setup guide holds. The password is in the part after `#`,
+which a browser never sends to a server, and the page removes it from the
+address at once.
+
 ## Who runs what
 
 | | Runs as | Shell | Directory |
@@ -54,8 +60,9 @@ The panel's "Autoscoring" table has one row per scoring program, and every
 row works the same way. Autodarts is the one entry today.
 
 Autodarts must not be shipped pre-installed, so neither the image nor these
-packages contain it: every user installs it once, and the table says so
-while it is missing.
+packages contain it, and the panel has no button that installs it: every
+user copies the vendor's command and runs it in the command box, and the
+table says so while it is missing.
 
 The official installer (`curl -fsSL autodarts.sh | bash -s -- --headless`,
 pasted into the command box) puts Autodarts into `~/.local` of
@@ -102,7 +109,8 @@ Autodarts-specific. A new program needs:
    | `update_hide` | output lines containing this text are not shown (optional) |
    | `user_unit` | a user unit the program can set up itself; while it exists the panel refuses to start a second copy (optional) |
    | `install_note` | shown while it is not installed: why the user has to install it (optional) |
-   | `install_url`, `install_text` | shown while it is not installed: where the install command is (optional) |
+   | `install_url`, `install_text` | shown while it is not installed: the manufacturer's page with the install command (opened by a button and a link), and which of its commands to copy (optional) |
+   | `recommended` | `true`: the row carries the mark "Empfohlen" (optional) |
 
 2. a system unit like [nexus-autodarts.service](nexus-autodarts.service)
    (`User=nexus-software`, `ConditionPathExists=` the binary), installed by
@@ -110,16 +118,68 @@ Autodarts-specific. A new program needs:
    `debian/rules`.
 
 The program itself is installed by the user, with the vendor's command in
-the command box, into the home of `nexus-software`.
+the command box, into the home of `nexus-software`. Autodarts must be: it
+may not be shipped or installed by Nexus.
+
+### Programs that Nexus installs by itself (apps.d)
+
+Other scoring software can come with an update and take over from Autodarts
+without the user doing anything. The interface is a drop-in file:
+
+    /usr/share/nexus-panel/apps.d/<name>.json    from a package
+    /etc/nexus/apps.d/<name>.json                local, wins for the same id
+
+It holds one entry (or a list) with the keys above and two more, which are
+only allowed here:
+
+| Key | Meaning |
+|---|---|
+| `auto_install` | shell command that installs the program, run as `nexus-software` (no root) while `binary` does not exist |
+| `replaces` | ids of other entries, or unit names: once this program is installed they are stopped and disabled, and this one takes over their autostart and, if one was running, is started |
+
+```json
+{
+  "id": "example",
+  "name": "Example Scoring",
+  "unit": "nexus-example.service",
+  "binary": "/home/nexus-software/.local/bin/example",
+  "port": 8000,
+  "auto_install": "curl -fsSL https://example.org/install.sh | bash",
+  "replaces": ["autodarts"],
+  "recommended": true
+}
+```
+
+A package that brings such a program ships this file and the system unit
+(step 2 above); that can be a later version of nexus-web-panel or a package
+of its own that the board's automatic update installs. Then:
+
+- `nexus-apps-sync.service` (`nexus-panel.py --sync-apps`) runs the
+  `auto_install` commands and the take-over. It runs at every start of the
+  board, after every package installation that touches `apps.d` (a dpkg
+  trigger of nexus-web-panel), and every ten minutes while an installation
+  fails (no network yet). `journalctl -u nexus-apps-sync` shows what it did.
+- The take-over happens once per replaced program
+  (`/var/lib/nexus-apps/<id>.replaced.<other>`): a user who switches back
+  to the other program in the panel keeps it.
+- The replaced program is only stopped and disabled, not removed; its row
+  stays in the panel.
+- The panel reads the files again whenever they change, no restart needed,
+  and shows "Nexus installiert es gerade selbst" until the program is there.
+- The Wi-Fi setup by QR code stops the programs that hold the cameras:
+  add the new unit to `NEXUS_QR_FREE_UNITS` (a drop-in for
+  `nexus-wifi-qr.service`).
+
+If the program is a Debian package instead, none of this is needed for the
+installation: a new version of a Nexus package that depends on it makes the
+automatic update install it. `replaces` in a drop-in still does the switch.
 
 Why a system unit and not the app's user unit: it starts at boot without a
 login (no `loginctl enable-linger`), the panel controls it as root, and its
 name cannot collide with the app's own `autodarts.service` user unit. `ConditionPathExists`
 makes systemd skip it while Autodarts is not installed.
 
-The unit assumes the home is `/home/nexus-software`. Up to 0.1.0 Autodarts
-ran per admin user as `nexus-autodarts@<user>`; the upgrade disables those
-instances, and Autodarts is installed again from the panel.
+The unit assumes the home is `/home/nexus-software`.
 
 ## Board card
 

@@ -1,0 +1,268 @@
+#!/usr/bin/python3
+"""Wi-Fi setup by QR code: hold the phone's Wi-Fi QR code in front of a camera.
+
+While the board serves its setup hotspot (it knows no Wi-Fi it can reach)
+and is not on a network by cable either, this service watches every camera for a Wi-Fi QR code, the kind a phone
+shows under "share Wi-Fi" (WIFI:T:WPA;S:<name>;P:<password>;;). When it
+reads one, the LED ring flashes three times as an acknowledgement and
+comitup connects to that network, exactly as if the name and password had
+been typed into the portal. If the connection fails, the hotspot comes back
+and the cameras are watched again.
+
+The pictures are searched by nexus-qr-scan, one process per camera, only while
+the hotspot is up. Programs that hold the cameras, such as Autodarts, are
+stopped for that time and started again afterwards (NEXUS_QR_FREE_UNITS).
+
+Nothing here sets or needs the admin password: the QR code only carries the
+Wi-Fi.
+"""
+
+import glob
+import logging
+import os
+import select
+import socket
+import subprocess
+import sys
+import time
+
+import dbus
+
+from nexus_net import wired              # next to this file
+
+STATE_EVERY = 2.0        # seconds between comitup state queries
+CAMERAS_EVERY = 5.0      # seconds between looks for new cameras, restarts of dead scanners
+SAME_CODE_AGAIN = 90.0   # a code that was just tried is ignored this long (wrong password: no loop)
+BOARD_SOCKET = "/run/nexus-board.sock"
+STOPPED_FILE = os.path.join(os.environ.get("RUNTIME_DIRECTORY", "/run/nexus-wifi-qr"), "stopped-units")
+FREE_UNITS = os.environ.get("NEXUS_QR_FREE_UNITS", "nexus-autodarts.service").split()
+SCANNER = os.environ.get("NEXUS_QR_SCANNER", "/usr/lib/nexus-captive-portal/nexus-qr-scan")
+
+log = logging.getLogger("nexus-wifi-qr")
+
+
+def parse_wifi_qr(text):
+    """(ssid, password) from a Wi-Fi QR code, or None if it is not one.
+
+    WIFI:T:WPA;S:name;P:password;H:false;;  with the fields in any order and
+    \\ ; , : " escaped by a backslash. An open network has no P (T:nopass).
+    """
+    text = text.strip()
+    if text[:5].upper() != "WIFI:":
+        return None
+    fields, key, value, in_value, escaped = {}, "", "", False, False
+    for ch in text[5:]:
+        if escaped:
+            value, escaped = value + ch, False
+        elif ch == "\\" and in_value:
+            escaped = True
+        elif ch == ":" and not in_value:
+            in_value = True
+        elif ch == ";":
+            if key:
+                fields[key.upper()] = value
+            key, value, in_value = "", "", False
+        elif in_value:
+            value += ch
+        else:
+            key += ch
+    if key and in_value:
+        fields[key.upper()] = value
+    ssid = fields.get("S", "")
+    if len(ssid) >= 2 and ssid[0] == ssid[-1] == '"':
+        ssid = ssid[1:-1]                # some generators quote the name
+    if not ssid or len(ssid.encode()) > 32:
+        return None
+    password = "" if fields.get("T", "").lower() == "nopass" else fields.get("P", "")
+    if password and not 8 <= len(password.encode()) <= 64:
+        return None                      # not a WPA password
+    return ssid, password
+
+
+def cameras():
+    """The capture device of every camera (/dev/videoN with index 0)."""
+    if os.environ.get("NEXUS_QR_DEVICES"):          # for tests without a camera
+        return os.environ["NEXUS_QR_DEVICES"].split()
+    found = []
+    for path in sorted(glob.glob("/sys/class/video4linux/video*")):
+        try:
+            with open(os.path.join(path, "index"), encoding="ascii") as f:
+                if f.read().strip() == "0":
+                    found.append("/dev/" + os.path.basename(path))
+        except OSError:
+            pass
+    return found
+
+
+
+def ring_signal(name):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.connect(BOARD_SOCKET)
+            s.sendall(f"signal {name}\n".encode())
+            s.recv(256)
+    except OSError:
+        pass                             # no nexus-board, no ring
+
+
+def systemctl(*args):
+    return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=60)
+
+
+def free_cameras():
+    """Stop the programs that hold the cameras; remember which were running."""
+    stopped = [u for u in FREE_UNITS if systemctl("is-active", u).stdout.strip() == "active"]
+    if stopped:
+        log.info("stopping %s while the cameras look for a QR code", ", ".join(stopped))
+        os.makedirs(os.path.dirname(STOPPED_FILE), exist_ok=True)
+        with open(STOPPED_FILE, "a", encoding="utf-8") as f:
+            f.write("\n".join(stopped) + "\n")
+        systemctl("stop", *stopped)
+
+
+def return_cameras():
+    try:
+        with open(STOPPED_FILE, encoding="utf-8") as f:
+            units = sorted(set(f.read().split()) & set(FREE_UNITS))
+        os.remove(STOPPED_FILE)
+    except OSError:
+        return
+    if units:
+        log.info("starting %s again", ", ".join(units))
+        systemctl("start", "--no-block", *units)
+
+
+class Comitup:
+    def __init__(self):
+        self.bus = dbus.SystemBus()
+        self.iface = None
+
+    def call(self, method, *args):
+        for attempt in (1, 2):
+            try:
+                if self.iface is None:
+                    obj = self.bus.get_object("com.github.davesteele.comitup",
+                                              "/com/github/davesteele/comitup")
+                    self.iface = dbus.Interface(obj, "com.github.davesteele.comitup")
+                return getattr(self.iface, method)(*args, timeout=5.0)
+            except dbus.exceptions.DBusException:
+                self.iface = None
+                if attempt == 2:
+                    raise
+
+    def state(self):
+        """comitup's state; "CABLE" in place of HOTSPOT while the board is on a
+        network by cable: no hotspot is up then (nexus-comitup), it needs no
+        Wi-Fi, and the cameras stay with the programs that use them."""
+        try:
+            state = str(self.call("state")[0])
+        except dbus.exceptions.DBusException:
+            return None
+        return "CABLE" if state == "HOTSPOT" and wired(self.bus) else state
+
+
+class Scanners:
+    """One nexus-qr-scan per camera."""
+
+    def __init__(self):
+        self.procs = {}                  # device -> Popen
+
+    def start_missing(self):
+        for dev in cameras():
+            proc = self.procs.get(dev)
+            if proc is not None and proc.poll() is None:
+                continue
+            if proc is not None:
+                log.info("%s: scanner ended (%s), starting it again", dev, proc.returncode)
+            try:
+                self.procs[dev] = subprocess.Popen(
+                    [SCANNER, dev],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                os.set_blocking(self.procs[dev].stdout.fileno(), False)
+                log.info("%s: watching for a Wi-Fi QR code", dev)
+            except OSError as e:
+                log.error("%s: cannot start %s: %s", dev, SCANNER, e)
+
+    def stop(self):
+        for dev, proc in self.procs.items():
+            if proc.poll() is None:
+                proc.terminate()
+        for proc in self.procs.values():
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if self.procs:
+            log.info("stopped watching the cameras")
+        self.procs = {}
+
+    def read(self, timeout):
+        """Decoded texts that arrived within `timeout` seconds."""
+        pipes = {p.stdout: dev for dev, p in self.procs.items() if p.poll() is None}
+        if not pipes:
+            time.sleep(timeout)
+            return []
+        texts = []
+        ready, _, _ = select.select(list(pipes), [], [], timeout)
+        for pipe in ready:
+            data = pipe.read() or b""
+            for line in data.decode("utf-8", "replace").splitlines():
+                if line.strip():
+                    texts.append((pipes[pipe], line))
+        return texts
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(message)s")
+    comitup, scanners = Comitup(), Scanners()
+    return_cameras()                     # left over from a run that was killed
+    watching = False
+    tried = {}                           # (ssid, password) -> time of the attempt
+    next_state = next_cameras = 0.0
+    state = None
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= next_state:
+                state, next_state = comitup.state(), now + STATE_EVERY
+                if state == "HOTSPOT" and not watching:
+                    free_cameras()
+                    watching, next_cameras = True, 0.0
+                elif state != "HOTSPOT" and watching and state is not None:
+                    scanners.stop()
+                    watching = False
+                    if state in ("CONNECTED", "CABLE"):
+                        return_cameras()
+                elif state in ("CONNECTED", "CABLE"):
+                    return_cameras()
+            if not watching:
+                time.sleep(STATE_EVERY)
+                continue
+            if now >= next_cameras:
+                scanners.start_missing()
+                next_cameras = now + CAMERAS_EVERY
+            for dev, text in scanners.read(0.25):
+                wifi = parse_wifi_qr(text)
+                if wifi is None:
+                    continue             # some other QR code
+                if now - tried.get(wifi, -SAME_CODE_AGAIN) < SAME_CODE_AGAIN:
+                    continue
+                tried[wifi] = now
+                ssid, password = wifi
+                log.info("%s: Wi-Fi QR code for %r read, connecting", dev, ssid)
+                ring_signal("confirm")
+                scanners.stop()          # the radio is about to leave the hotspot
+                watching = False
+                try:
+                    comitup.call("connect", ssid, password)
+                except dbus.exceptions.DBusException as e:
+                    log.error("comitup did not take %r: %s", ssid, e)
+                next_state = time.monotonic() + 6.0   # give comitup time to leave HOTSPOT
+                break
+    finally:
+        scanners.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
