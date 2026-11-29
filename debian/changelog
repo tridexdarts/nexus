@@ -1,4 +1,4 @@
-nexus (0.2.1) UNRELEASED; urgency=medium
+nexus (0.2.1) trixie; urgency=medium
 
   * nexus-captive-portal: the last portal page shows where the panel is
     (http://nexus.local/ and the per-board nexus-<nnn>.local) and
@@ -37,7 +37,7 @@ nexus (0.2.1) UNRELEASED; urgency=medium
     unprivileged user nexus-terminal instead of root.
   * nexus-web-terminal: depend on sudo, the admin account's way to root.
 
- -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 12:00:00 +0100
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 15:58:51 +0100
 
 nexus (0.2.0) trixie; urgency=medium
 
