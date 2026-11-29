@@ -2,17 +2,22 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0a0a">
   <title>Nexus · WLAN einrichten</title>
   <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="css/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/portal.css">
 </head>
-<body>
+<body class="app">
 <header>
+  <a class="back" href="/" aria-label="Zurück zur Liste" data-busy="Einen Moment …">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </a>
   <img src="img/logo.svg" alt="Tridex Darts" width="1104" height="192">
   <span class="product">Nexus</span>
 </header>
+{% if first_setup %}<div class="steps" role="img" aria-label="Schritt 2 von 2"><i class="done"></i><i class="on"></i></div>{% endif %}
 <main>
   <p class="eyebrow">{% if first_setup %}Schritt 2 von 2 · WLAN{% else %}WLAN-Einrichtung{% endif %}</p>
   <h1>{{ ssid }}</h1>
@@ -25,55 +30,40 @@
     mode ("single" = one radio, hotspot goes down; "router" = two radios),
     panel_urls (the panel's addresses on the new network, best first).
     The form must POST `ssid` (URL-encoded) and `password` to /connect.
+    The button sits in the bar at the bottom of the screen (form="…"); the
+    arrow in the header goes back to the list.
   #}
-  <div class="card pad">
-    <form action="connect" method="POST" data-loading>
-      <input type="hidden" name="ssid" value="{{ ssid_encoded }}">
-      {% if encrypted == 'encrypted' %}
-        <label for="password">Passwort</label>
-        <input id="password" type="password" name="password" minlength="8" autocomplete="off" autofocus data-password>
-        <label class="check"><input type="checkbox" data-show-password> Passwort anzeigen</label>
-      {% else %}
-        <input type="hidden" name="password" value="">
-      {% endif %}
-      <div><button type="submit">Verbinden</button></div>
-    </form>
-  </div>
+  <form id="form" class="card pad" action="connect" method="POST" data-busy="Verbinde mit „{{ ssid }}“ …">
+    <input type="hidden" name="ssid" value="{{ ssid_encoded }}">
+    {% if encrypted == 'encrypted' %}
+      <label for="password">Passwort</label>
+      <input id="password" type="password" name="password" minlength="8" autocomplete="off" autofocus data-password>
+      <label class="check"><input type="checkbox" data-show-password> Passwort anzeigen</label>
+    {% else %}
+      <input type="hidden" name="password" value="">
+      <p>Kein Passwort nötig.</p>
+    {% endif %}
+  </form>
 
   <p class="hint">
     {% if mode == 'single' %}
       Nexus beendet jetzt diesen Hotspot und verbindet sich mit „{{ ssid }}“.
       Klappt das, ist Nexus nach etwa einer halben Minute im WLAN.
-      Klappt es nicht, erscheint der Hotspot nach etwa einer Minute wieder.
+      Klappt es nicht, erscheint der Hotspot nach spätestens einer Minute wieder.
       {% if panel_urls %}Danach erreichst du Nexus unter <strong>{{ panel_urls[0][7:-1] }}</strong>.{% endif %}
     {% else %}
       Der Hotspot bleibt bestehen. Klappt die Verbindung nicht, ist diese Seite gleich wieder erreichbar.
     {% endif %}
   </p>
 
-  <a class="button secondary" href="/">Zurück zur Liste</a>
+  <div class="actions"><button type="submit" form="form">Verbinden</button></div>
 </main>
-<div class="loading" id="loading" role="status" hidden>
+{# The loading screen, the same on every page (js/portal.js shows it). #}
+<div class="busy" id="busy" role="status" hidden>
   <div class="spinner" aria-hidden="true"></div>
-  <h1>Verbinde mit „{{ ssid }}“ …</h1>
+  <h1 id="busy-title"></h1>
   <p class="sub">Einen Moment bitte.</p>
 </div>
-<script>
-"use strict";
-// "Passwort anzeigen": switches the password fields of its form to plain text.
-for (const box of document.querySelectorAll("[data-show-password]")) {
-  box.addEventListener("change", () => {
-    for (const field of box.form.querySelectorAll("[data-password]")) {
-      field.type = box.checked ? "text" : "password";
-    }
-  });
-}
-// Loading screen from submit until the next page arrives.
-for (const form of document.querySelectorAll("form[data-loading]")) {
-  form.addEventListener("submit", () => { document.getElementById("loading").hidden = false; });
-}
-// Back from the next page (page cache): the screen must not still cover the form.
-window.addEventListener("pageshow", () => { document.getElementById("loading").hidden = true; });
-</script>
+<script src="js/portal.js"></script>
 </body>
 </html>

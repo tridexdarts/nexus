@@ -29,6 +29,7 @@ Pins come from the environment (see nexus-board.service).
 import glob
 import json
 import os
+import re
 import select
 import socket
 import sys
@@ -36,9 +37,22 @@ import sys
 SOCKET = "/run/nexus-board.sock"
 CHIP = os.environ.get("NEXUS_GPIO_CHIP", "/dev/gpiochip4")
 RING_LINE = int(os.environ.get("NEXUS_LEDRING_LINE", "8"))
-# "<label>=<USB path>:<line>", comma-separated. The USB path is the port as
-# the kernel names it (/sys/bus/usb/devices/<path>).
-PORTS = os.environ.get("NEXUS_CAMERA_PORTS", "USB 1=5-1:10,USB 2=2-1:11,USB 3=3-1:9")
+# "<label>=<USB controller>[+<USB controller>…]:<line>", comma-separated.
+# A port is named by the controller(s) its data lines are wired to, as they
+# appear under /sys/devices/platform: for a USB 2 host port its EHCI and its
+# OHCI controller (high-speed and full-speed devices), for the USB 3 host its
+# one controller. Not by bus number ("5-1"): the kernel numbers the buses in
+# the order the controllers happen to start, and a high-speed camera on the
+# USB 3 host sits on that controller's USB 2 bus, not on its USB 3 bus.
+# (A bus path such as "2-1" still works, for boards wired differently.)
+#
+# Nexus board, from its schematic:
+#   USB 1  USB3_HOST1  fd000000.usb                  LED GPIO4_B2 (line 10)
+#   USB 2  USB2_HOST3  fd880000.usb + fd8c0000.usb   LED GPIO4_B3 (line 11)
+#   USB 3  USB2_HOST2  fd800000.usb + fd840000.usb   LED GPIO4_B1 (line 9)
+PORTS = os.environ.get(
+    "NEXUS_CAMERA_PORTS",
+    "USB 1=fd000000.usb:10,USB 2=fd880000.usb+fd8c0000.usb:11,USB 3=fd800000.usb+fd840000.usb:9")
 STATE_DIR = os.environ.get("STATE_DIRECTORY", "/var/lib/nexus-board")
 RING_STATE = os.path.join(STATE_DIR, "ring")
 SYSFS_USB = os.environ.get("NEXUS_SYSFS_USB", "/sys/bus/usb/devices")
@@ -56,9 +70,22 @@ def parse_ports(spec):
     return ports
 
 
-def camera_on(port_path):
+def buses_of(controllers):
+    """Numbers of the USB buses (root hubs) that belong to these controllers."""
+    buses = []
+    for root in glob.glob(os.path.join(SYSFS_USB, "usb[0-9]*")):
+        if set(os.path.realpath(root).split(os.sep)) & controllers:
+            buses.append(os.path.basename(root)[3:])
+    return buses
+
+
+def camera_on(port):
     """True if a video-class interface sits on this port or behind a hub on it."""
-    for pattern in (f"{port_path}:*", f"{port_path}.*:*"):
+    if re.fullmatch(r"\d+-[\d.]+", port):          # a bus path, e.g. "2-1"
+        patterns = [f"{port}:*", f"{port}.*:*"]
+    else:                                          # controllers: all of their buses
+        patterns = [f"{bus}-*:*" for bus in buses_of(set(port.split("+")))]
+    for pattern in patterns:
         for iface in glob.glob(os.path.join(SYSFS_USB, pattern)):
             try:
                 with open(os.path.join(iface, "bInterfaceClass"), encoding="ascii") as f:

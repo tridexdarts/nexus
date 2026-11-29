@@ -170,6 +170,15 @@ and wording freely; keep the contract with the app:
 Static files go under `templates/css/`, `templates/js/` and
 `templates/images/`, served as `/css/…`, `/js/…` and `/img/…`.
 
+**App layout and loading screen.** The pages carry `<body class="app">`: the
+header stays put, `<main>` scrolls, and the step's button sits in
+`<div class="actions">` at the bottom of the screen, tied to its form with
+`form="…"`. Every page ends with the same `<div class="busy" id="busy">` and
+`js/portal.js`, which shows it (large spinner in the middle of the screen)
+from submitting a `form[data-busy="<text>"]` or tapping an `a[data-busy]`
+until the next page arrives. `connect.html` is that screen as a page
+(`main.center`).
+
 **Design.** The pages follow the Tridex corporate design of
 [tridexdarts.com](https://tridexdarts.com/): its dark theme tokens
 (`#0a0a0a` background, `#171717` cards, `#e0202d` brand red, `0.75rem`

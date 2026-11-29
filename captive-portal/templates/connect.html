@@ -2,47 +2,52 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0a0a">
   <title>Nexus verbindet sich</title>
   <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="css/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/portal.css">
 </head>
-<body>
+<body class="app">
 <header>
   <img src="img/logo.svg" alt="Tridex Darts" width="1104" height="192">
   <span class="product">Nexus</span>
 </header>
-<main>
-  <div class="spinner" role="status" aria-label="Verbinde"></div>
-  <p class="eyebrow">{% if first_setup %}Schritt 2 von 2 · WLAN{% else %}WLAN-Einrichtung{% endif %}</p>
-  <h1>Verbinde mit „{{ ssid }}“ …</h1>
-  <p class="sub">Das dauert etwa eine halbe Minute.</p>
+{% if first_setup %}<div class="steps" role="img" aria-label="Schritt 2 von 2"><i class="done"></i><i class="done"></i></div>{% endif %}
+{#
+  The same loading screen as on the other pages, here as the page itself:
+  large spinner in the middle, and under it what the user needs afterwards.
+  Gets: ssid, panel_urls (the panel's addresses on the new network, best
+  first; may be empty), panel_port, hostname, apname. The hotspot is gone in
+  a second, so everything has to be on this page.
+#}
+<main class="center">
+  <div class="hero" role="status">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>Verbinde mit „{{ ssid }}“ …</h1>
+    <p class="sub">Das dauert etwa eine halbe Minute.</p>
+  </div>
 
-  {#
-    Gets: ssid, panel_urls (the panel's addresses on the new network, best
-    first; may be empty). The hotspot is gone in a second, so everything the
-    user needs afterwards has to be on this page.
-  #}
   {% if panel_urls %}
-  <div class="card pad">
-    <p><strong>Danach erreichst du Nexus hier:</strong></p>
+  <div class="card pad sheet">
+    <p class="eyebrow">Danach erreichst du Nexus hier</p>
     <p><a class="address" id="panel-link" href="{{ panel_urls[0] }}">{{ panel_urls[0][7:-1] }}</a></p>
-    <p id="forward">Verbinde dein Gerät wieder mit „{{ ssid }}“. Bleibt diese Seite
-       offen, geht es automatisch weiter. Sonst gib die Adresse im Browser ein.</p>
-    <p>Anmelden mit dem Benutzer <strong>tridex</strong> und deinem Nexus-Passwort.</p>
+    <p id="forward">Verbinde dein Gerät wieder mit „{{ ssid }}“: Diese Seite wechselt
+       dann von selbst dorthin. Anmelden als <strong>tridex</strong> mit deinem Nexus-Passwort.</p>
   </div>
-  {% if panel_urls | length > 1 %}
-  <p class="hint">Klappt die Adresse nicht, oder sind mehrere Nexus im selben
-     Netzwerk? Dann nimm <a href="{{ panel_urls[1] }}">{{ panel_urls[1][7:-1] }}</a>
-     oder die IP-Adresse, die dein Router für „{{ hostname }}“ anzeigt{% if panel_port != 80 %}, mit :{{ panel_port }} dahinter{% endif %}.</p>
-  {% endif %}
   {% endif %}
 
-  <div class="card pad">
-    <p><strong>Falsches WLAN-Passwort?</strong> Dann ist der Hotspot „{{ apname or 'Nexus-…' }}“
-       nach etwa einer Minute wieder da. Verbinde dich erneut damit und versuche es noch einmal.</p>
-  </div>
+  <details>
+    <summary>Es klappt nicht?</summary>
+    {% if panel_urls | length > 1 %}
+    <p class="hint">Klappt die Adresse nicht, oder sind mehrere Nexus im selben
+       Netzwerk? Dann nimm <a href="{{ panel_urls[1] }}">{{ panel_urls[1][7:-1] }}</a>
+       oder die IP-Adresse, die dein Router für „{{ hostname }}“ anzeigt{% if panel_port != 80 %}, mit :{{ panel_port }} dahinter{% endif %}.</p>
+    {% endif %}
+    <p class="hint"><strong>Falsches WLAN-Passwort?</strong> Dann ist der Hotspot „{{ apname or 'Nexus-…' }}“
+       nach spätestens einer Minute wieder da. Verbinde dich erneut damit und versuche es noch einmal.</p>
+  </details>
 </main>
 {% if panel_urls %}
 <script>

@@ -2,18 +2,19 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a0a0a">
   <title>Nexus · WLAN einrichten</title>
   <link rel="icon" href="img/icon.svg" type="image/svg+xml">
   <link rel="preload" href="css/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/portal.css">
 </head>
-<body>
+<body class="app">
 <header>
   <img src="img/logo.svg" alt="Tridex Darts" width="1104" height="192">
   <span class="product">Nexus</span>
 </header>
+{% if first_setup %}<div class="steps" role="img" aria-label="Schritt 2 von 2"><i class="done"></i><i class="on"></i></div>{% endif %}
 <main>
   <p class="eyebrow">{% if first_setup %}Schritt 2 von 2 · WLAN{% else %}WLAN-Einrichtung{% endif %}</p>
   <h1>Mit welchem WLAN soll sich <span class="brand">Nexus</span> verbinden?</h1>
@@ -31,7 +32,7 @@
   <div class="card">
     {% for point in points %}
       {% set pct = point.strength | float %}
-      <a class="net" href="confirm?ssid={{ point.ssid_encoded }}&encrypted={{ point.security }}">
+      <a class="net" href="confirm?ssid={{ point.ssid_encoded }}&encrypted={{ point.security }}" data-busy="Einen Moment …">
         <span class="bars" role="img" aria-label="Signal {{ pct | int }} %">
           <i class="{{ 'on' if pct > 0 }}"></i><i class="{{ 'on' if pct >= 35 }}"></i><i class="{{ 'on' if pct >= 60 }}"></i><i class="{{ 'on' if pct >= 80 }}"></i>
         </span>
@@ -50,7 +51,7 @@
 
   <details>
     <summary>Netzwerk nicht in der Liste?</summary>
-    <form action="confirm">
+    <form action="confirm" data-busy="Einen Moment …">
       <input type="hidden" name="encrypted" value="encrypted">
       <label for="ssid">Name des Netzwerks (SSID)</label>
       <input id="ssid" name="ssid" required autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -58,5 +59,12 @@
     </form>
   </details>
 </main>
+{# The loading screen, the same on every page (js/portal.js shows it). #}
+<div class="busy" id="busy" role="status" hidden>
+  <div class="spinner" aria-hidden="true"></div>
+  <h1 id="busy-title"></h1>
+  <p class="sub">Einen Moment bitte.</p>
+</div>
+<script src="js/portal.js"></script>
 </body>
 </html>

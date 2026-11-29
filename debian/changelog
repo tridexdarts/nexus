@@ -1,3 +1,22 @@
+nexus (0.2.3) UNRELEASED; urgency=medium
+
+  * nexus-captive-portal: the setup looks and behaves like an app: fixed
+    header, a bar showing the step, the content scrolling between header
+    and the step's one button at the bottom of the screen, a back arrow in
+    the header, screens sliding in.
+  * nexus-captive-portal: one loading screen everywhere, a large spinner in
+    the middle of the screen with one line saying what is happening: while
+    the password is saved, while a page loads, and as the "connecting"
+    page, which shows the panel's address on a sheet at the bottom.
+  * nexus-web-panel: the same loading screen while the page loads and
+    while logging in.
+  * nexus-board: camera ports are recognised by the USB controller they are
+    wired to instead of by bus number. Of the three ports only one matched
+    its connector: a camera in USB 1 or USB 2 lit no LED, one in USB 3 lit
+    the LED of USB 2 and showed as "USB 2" in the panel.
+
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 18:00:00 +0100
+
 nexus (0.2.2) trixie; urgency=medium
 
   * nexus-captive-portal: after a wrong Wi-Fi password the hotspot is back

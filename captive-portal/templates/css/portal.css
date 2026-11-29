@@ -32,10 +32,14 @@
 * { box-sizing: border-box; }
 
 html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* No rubber-band scrolling of the whole page, no double-tap zoom on buttons. */
+html, body { overscroll-behavior: none; }
+a, button, label, summary { touch-action: manipulation; }
 
 body {
   margin: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--background);
   color: var(--foreground);
   font: 16px/1.5 Montserrat, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
@@ -48,6 +52,10 @@ body {
 
 /* Header bar with the logo, as on the website, and the product name centred below it. */
 header {
+  /* Stays on top of the loading screen, so the logo never flickers away. */
+  position: relative;
+  z-index: 11;
+  background: var(--background);
   width: 100%;
   padding: 18px 16px 14px;
   border-bottom: 1px solid var(--border);
@@ -217,16 +225,20 @@ details summary {
 details summary:hover { color: var(--foreground); }
 details[open] summary { margin-bottom: 12px; }
 
-/* Spinner on the "connecting" page. */
+/* The loading screen. One look everywhere: a large spinner in the middle of
+   the screen, under it one line saying what is happening. As an overlay
+   (.busy, shown by js/portal.js while the next page loads) and as a page of
+   its own (main.center, the "connecting" page). */
 .spinner {
-  width: 28px; height: 28px; margin-bottom: 20px;
-  border: 3px solid var(--muted);
+  flex: none;
+  width: 84px; height: 84px;
+  margin: 0 auto 32px;
+  border: 6px solid var(--muted);
   border-top-color: var(--brand);
   border-radius: 50%;
   animation: spin .9s linear infinite;
 }
-/* Loading screen over the whole page while a form is being sent. */
-.loading {
+.busy {
   position: fixed;
   inset: 0;
   z-index: 10;
@@ -237,11 +249,75 @@ details[open] summary { margin-bottom: 12px; }
   align-items: center;
   justify-content: center;
   text-align: center;
+  animation: fade .18s ease-out both;
 }
-.loading[hidden] { display: none; }
-.loading .sub { margin: 0; }
+.busy[hidden] { display: none; }
+.busy h1, main.center h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.02em; }
+.busy .sub { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes enter { from { opacity: 0; transform: translateY(10px); } }
+
+/* --- The setup as an app (body.app): the screen is the app. The header stays
+   put, the content scrolls between it and a bar with the one button of the
+   step, new screens slide in. --- */
+body.app { height: 100vh; height: 100dvh; overflow: hidden; }
+body.app header { flex: none; }
+body.app main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 16px 0;
+  animation: enter .28s ease-out both;
+}
+body.app main > * { flex: none; }
+/* Back, top left in the header. */
+header .back {
+  position: absolute; left: 6px; top: 50%; transform: translateY(-50%);
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  color: var(--foreground);
+  border-radius: 50%;
+}
+header .back:active { background: var(--muted); }
+.is-busy header .back { visibility: hidden; }
+/* Where the setup stands: one bar per step. */
+.steps { flex: none; display: flex; gap: 6px; width: 100%; max-width: 440px; padding: 12px 16px 0; }
+.steps i { flex: 1; height: 3px; border-radius: 2px; background: var(--muted); }
+.steps i.on { background: var(--brand); }
+.steps i.done { background: var(--brand); opacity: .45; }
+/* The step's button: full width, always at the bottom of the screen. */
+.actions {
+  position: sticky; bottom: 0;
+  margin-top: auto;
+  padding: 20px 0 max(16px, env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--background) 22px);
+}
+.actions button, .actions .button { width: 100%; height: 54px; font-size: .95rem; }
+/* Pressed feedback, as in an app. */
+body.app .net:active { background: var(--muted); }
+body.app button:active, body.app .button:active { background: var(--brand-hover); transform: scale(.985); }
+body.app .net { padding-top: 18px; padding-bottom: 18px; }
+body.app form.card { margin-bottom: 20px; }
+/* The loading screen as a page: spinner and title in the middle of the
+   screen, as in the overlay; what comes afterwards on a sheet at the bottom. */
+body.app main.center { text-align: center; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+main.center .hero { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; padding: 28px 0; }
+main.center .hero .sub { margin: 0; }
+main.center .sheet { text-align: left; margin-bottom: 8px; }
+main.center .sheet .eyebrow { margin-bottom: 6px; }
+main.center .sheet .address { font-size: 1.5rem; letter-spacing: -.01em; }
+main.center details { text-align: left; }
+/* A short remark under a form field. */
+.help { margin: -4px 0 4px; font-size: .85rem; color: var(--muted-foreground); }
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 2.4s; }
+  .busy, body.app main { animation: none; }
+}
 
 /* Error message above a form. */
 .card.error { border-color: var(--brand); }

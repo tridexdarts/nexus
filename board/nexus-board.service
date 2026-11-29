@@ -10,8 +10,8 @@ After=nexus-board.socket
 # The board's pins (gpioinfo): gpiochip4, 1 = LED on.
 Environment=NEXUS_GPIO_CHIP=/dev/gpiochip4
 Environment=NEXUS_LEDRING_LINE=8
-# <label>=<USB port as in /sys/bus/usb/devices>:<LED line>
-Environment="NEXUS_CAMERA_PORTS=USB 1=5-1:10,USB 2=2-1:11,USB 3=3-1:9"
+# <label>=<USB controller(s) the port is wired to>:<LED line>, see nexus-board
+Environment="NEXUS_CAMERA_PORTS=USB 1=fd000000.usb:10,USB 2=fd880000.usb+fd8c0000.usb:11,USB 3=fd800000.usb+fd840000.usb:9"
 ExecStart=/usr/sbin/nexus-board daemon
 StateDirectory=nexus-board
 Restart=on-failure

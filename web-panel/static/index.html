@@ -94,6 +94,13 @@
        Dort das Passwort von <strong>tridex</strong> eingeben. <code>sudo -i</code> macht dich zu root (gleiches Passwort).</p>
   </section>
 </main>
+<!-- The loading screen, the same as in the setup: while the page finds out
+     whether somebody is logged in, and while logging in. -->
+<div class="busy" id="busy" role="status">
+  <div class="spinner" aria-hidden="true"></div>
+  <h1 id="busy-title">Nexus wird geladen …</h1>
+  <p class="sub">Einen Moment bitte.</p>
+</div>
 
 <script>
 "use strict";
@@ -104,7 +111,13 @@ let running = false;
 
 $("terminal-link").href = `http://${location.hostname}:7681/`;
 
+function showBusy(title) {
+  $("busy-title").textContent = title;
+  $("busy").hidden = false;
+}
+
 function show(view) {
+  $("busy").hidden = true;
   $("login-view").hidden = view !== "login";
   $("app-view").hidden = view !== "app";
 }
@@ -137,6 +150,7 @@ $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const btn = ev.submitter;
   btn.disabled = true;
+  showBusy("Anmelden …");
   try {
     const res = await fetch("api/login", {
       method: "POST",
