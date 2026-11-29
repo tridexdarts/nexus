@@ -1,4 +1,4 @@
-nexus (0.2.3) UNRELEASED; urgency=medium
+nexus (0.2.3) trixie; urgency=medium
 
   * nexus-captive-portal: the setup looks and behaves like an app: fixed
     header, a bar showing the step, the content scrolling between header
@@ -15,7 +15,7 @@ nexus (0.2.3) UNRELEASED; urgency=medium
     its connector: a camera in USB 1 or USB 2 lit no LED, one in USB 3 lit
     the LED of USB 2 and showed as "USB 2" in the panel.
 
- -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 18:00:00 +0100
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 18:22:14 +0100
 
 nexus (0.2.2) trixie; urgency=medium
 
