@@ -7,7 +7,7 @@
 # board. Autodarts, eth0 and everything else stay as they are.
 #
 # Started by nexus-access-reset.service, which nexus-wifi-button starts when
-# the Wi-Fi reset button is held for 10 s and released. Can also be run by
+# the Wi-Fi reset button is held for 3 s and released. Can also be run by
 # hand as root; it asks first when run from a terminal.
 
 set -u
@@ -51,4 +51,6 @@ while IFS=: read -r uuid type; do
 done
 
 logger -t "$TAG" "rebooting into the setup hotspot"
-systemctl --no-block reboot
+# Not "systemctl reboot": that asks systemd-logind first, which DietPi masks,
+# and complains before it falls back to this.
+systemctl --no-block start reboot.target

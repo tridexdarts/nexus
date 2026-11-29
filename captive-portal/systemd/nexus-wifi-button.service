@@ -7,7 +7,7 @@ After=dbus.service
 Environment=NEXUS_GPIO_CHIP=/dev/gpiochip4
 Environment=NEXUS_BUTTON_LINE=13
 Environment=NEXUS_LED_LINE=12
-Environment=NEXUS_RESET_HOLD=10
+Environment=NEXUS_RESET_HOLD=3
 ExecStart=/usr/lib/nexus-captive-portal/nexus-wifi-button
 Restart=on-failure
 RestartSec=3

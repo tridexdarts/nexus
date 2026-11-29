@@ -1,0 +1,3 @@
+# ttyd runs as this user; the shell behind it only starts after su has
+# checked the admin account's password.
+u nexus-terminal - "Nexus web terminal (ttyd)" - /usr/sbin/nologin

@@ -31,7 +31,7 @@ from gpiod.line import Direction, Value
 CHIP = os.environ.get("NEXUS_GPIO_CHIP", "/dev/gpiochip4")
 BUTTON = int(os.environ.get("NEXUS_BUTTON_LINE", "13"))
 LED = int(os.environ.get("NEXUS_LED_LINE", "12"))
-HOLD = float(os.environ.get("NEXUS_RESET_HOLD", "10"))
+HOLD = float(os.environ.get("NEXUS_RESET_HOLD", "3"))
 
 TICK = 0.05          # main loop period
 DEBOUNCE = 3         # ticks the button must read the same before it counts

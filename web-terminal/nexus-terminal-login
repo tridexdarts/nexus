@@ -1,0 +1,16 @@
+#!/bin/sh
+# What ttyd runs for every browser terminal: ask for the admin account's
+# password and start its login shell.
+#
+# Not "login": since Debian trixie that is util-linux's, which closes its
+# terminal and calls vhangup() before it prompts. On ttyd's pseudo-terminal
+# that hang-up usually reaches ttyd, which then stops reading: the page stays
+# empty and shows nothing that is typed. su asks on the terminal it was given.
+#
+# ttyd, and so this script, runs as the unprivileged user nexus-terminal;
+# su (setuid root) checks the password through PAM, as login did.
+
+user=${NEXUS_TERMINAL_USER:-tridex}
+
+printf 'Tridex Nexus\n\nAnmeldung als %s. Root wirst du danach mit: sudo -i\n\n' "$user"
+exec su -l "$user"

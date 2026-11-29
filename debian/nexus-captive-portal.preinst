@@ -9,6 +9,11 @@ case "$1" in
     install|upgrade)
         dpkg-divert --package nexus-captive-portal --add --rename \
             --divert /etc/comitup.conf.distrib /etc/comitup.conf >/dev/null
+        # The same for the hotspot's dnsmasq configuration (not a conffile, but
+        # still comitup's file): ours answers every DNS question locally.
+        dpkg-divert --package nexus-captive-portal --add --rename \
+            --divert /usr/share/comitup/dns/dns-hotspot.conf.distrib \
+            /usr/share/comitup/dns/dns-hotspot.conf >/dev/null
         ;;
 esac
 

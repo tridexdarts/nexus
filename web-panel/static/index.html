@@ -21,12 +21,13 @@
   <!-- Login -->
   <section id="login-view" hidden>
     <h1>Bei <span class="brand">Nexus</span> anmelden</h1>
-    <p class="sub">Mit dem Benutzer und Passwort des Geräts.</p>
+    <p class="sub">Benutzername <strong>tridex</strong>, dazu das Passwort, das du bei der Einrichtung festgelegt hast.</p>
     <form id="login-form" class="card pad">
       <label for="user">Benutzername</label>
-      <input id="user" name="user" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <input id="user" name="user" value="tridex" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
       <label for="password">Passwort</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <input id="password" name="password" type="password" autocomplete="current-password" required data-password>
+      <label class="check"><input type="checkbox" id="show-password" data-show-password> Passwort anzeigen</label>
       <p id="login-error" class="error" hidden></p>
       <div><button type="submit">Anmelden</button></div>
     </form>
@@ -94,7 +95,8 @@
     </div>
 
 
-    <p class="advanced"><a id="terminal-link" href="#">Für Fortgeschrittene: Terminal öffnen</a></p>
+    <p class="advanced"><a id="terminal-link" href="#">Für Fortgeschrittene: Terminal öffnen</a><br>
+       Dort das Passwort von <strong>tridex</strong> eingeben. <code>sudo -i</code> macht dich zu root (gleiches Passwort).</p>
   </section>
 </main>
 
@@ -117,6 +119,8 @@ function showLogin(message) {
   $("login-error").hidden = !message;
   $("login-error").textContent = message || "";
   $("password").value = "";
+  $("password").type = "password";
+  $("show-password").checked = false;
   ($("user").value ? $("password") : $("user")).focus();
 }
 
@@ -129,6 +133,10 @@ function showApp(user) {
 }
 
 // ---- login / logout ----
+
+$("show-password").addEventListener("change", (ev) => {
+  $("password").type = ev.target.checked ? "text" : "password";
+});
 
 $("login-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -223,6 +231,7 @@ const AD_TEXT = {
   failed: "Autodarts ist abgestürzt oder startet nicht. Schau ins Protokoll.",
 };
 
+const AD_PORT = 3180;   // Autodarts' Board Manager
 let adTimer = null;
 
 function adButton(label, onClick, secondary) {
@@ -286,13 +295,23 @@ async function loadAutodarts() {
     btns.append(adButton(st.enabled ? "Autostart aus" : "Stoppen", () => adOp(st.enabled ? "disable" : "stop"), true));
   } else if (st.enabled) {
     [state, pillText, pillClass] = isActive ? ["running", "Läuft", "on"] : ["autostopped", "Gestoppt", "off"];
-    btns.append(isActive ? adButton("Neu starten", () => adOp("restart")) : adButton("Starten", () => adOp("start")));
+    btns.append(isActive ? adButton("Neu starten", () => adOp("restart"), true) : adButton("Starten", () => adOp("start")));
     if (isActive) btns.append(adButton("Stoppen", () => adOp("stop"), true));
     btns.append(adButton("Autostart aus", () => adOp("disable", "Autodarts soll beim Einschalten nicht mehr automatisch starten?"), true));
   } else {
     [state, pillText, pillClass] = isActive ? ["manual", "Läuft", "on"] : ["stopped", "Gestoppt", "off"];
     btns.append(adButton("Automatisch starten", () => adOp("enable")));
     btns.append(isActive ? adButton("Stoppen", () => adOp("stop"), true) : adButton("Nur jetzt starten", () => adOp("start"), true));
+  }
+  // Autodarts' own page (Board Manager), once it runs.
+  if (st.installed && !st.app_service && st.active === "active") {
+    const open = document.createElement("a");
+    open.className = "button";
+    open.href = `http://${location.hostname}:${AD_PORT}/`;
+    open.target = "_blank";
+    open.rel = "noopener";
+    open.textContent = "Autodarts öffnen";
+    btns.prepend(open);
   }
   if (st.installed) {
     btns.append(adButton("Aktualisieren", () => adStream("Autodarts aktualisieren", "update"), true));

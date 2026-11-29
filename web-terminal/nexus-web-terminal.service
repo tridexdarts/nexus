@@ -3,8 +3,15 @@ Description=Tridex Nexus browser terminal (ttyd, http://<board-ip>:7681/)
 After=network.target
 
 [Service]
-# ttyd serves one page: a terminal running "login", so users sign in with a
-# normal system account. It has to run as root to start login.
+# ttyd serves one page: a terminal that asks for the admin account's password
+# (nexus-terminal-login: su) and then is its shell. ttyd itself needs no
+# privileges; su is setuid root and checks the password through PAM.
+#
+# No sandboxing options here (NoNewPrivileges, Protect…): they would break su
+# and sudo, and apply to the admin's shell as well, which runs in this unit.
+User=nexus-terminal
+Group=nexus-terminal
+Environment=NEXUS_TERMINAL_USER=tridex
 ExecStart=/usr/lib/nexus-web-terminal/ttyd \
     --port 7681 \
     --writable \
@@ -13,7 +20,7 @@ ExecStart=/usr/lib/nexus-web-terminal/ttyd \
     -t "titleFixed=Tridex Nexus Terminal" \
     -t fontSize=16 \
     -t disableLeaveAlert=true \
-    login
+    /usr/lib/nexus-web-terminal/nexus-terminal-login
 Restart=on-failure
 RestartSec=3
 

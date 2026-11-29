@@ -1,5 +1,5 @@
 [Unit]
-Description=Tridex Nexus panel (buttons for predefined commands, http://<board-ip>:8080/)
+Description=Tridex Nexus panel (buttons for predefined commands, http://<board-ip>:8080/, port 80 via nexus-panel-port80)
 After=network.target
 
 [Service]

@@ -18,6 +18,8 @@ the account is still locked.
 """
 
 import logging
+import os
+import re
 import socket
 import sys
 import threading
@@ -29,6 +31,9 @@ from flask import Flask, redirect, render_template, request, send_from_directory
 TEMPLATES = "/usr/share/nexus/comitup-templates"
 HELPER_SOCKET = "/run/nexus-initpw.sock"
 PORTAL_URL = "http://10.41.0.1/"
+PANEL_PORT = 8080               # nexus-panel.service
+# Exists while nexus-panel-port80.service redirects port 80 to the panel.
+PANEL_PORT80 = "/run/nexus-panel-port80"
 ADMIN_USER = "tridex"           # display only; the helper has its own copy
 MIN_PASSWORD, MAX_PASSWORD = 8, 128   # same limits as the helper
 
@@ -72,6 +77,31 @@ def access_points():
     return points
 
 
+def panel_port():
+    return 80 if os.path.isdir(PANEL_PORT80) else PANEL_PORT
+
+
+def panel_urls(info):
+    """Where the panel answers once the board is on the Wi-Fi, best first.
+
+    The board's address there is not known before the hotspot goes down, and
+    by then the phone is gone, so these are its mDNS names: the hostname
+    (avahi, "nexus.local") and comitup's per-board name ("nexus-123.local"),
+    which stays unique with several boards on one network. Without a port
+    while the panel also answers on port 80.
+    """
+    names = [socket.gethostname() + ".local"]
+    names += str(info.get("hostnames", "")).split(";")
+    urls = []
+    for name in names:
+        name = name.strip().lower()
+        port = panel_port()
+        url = f"http://{name}/" if port == 80 else f"http://{name}:{port}/"
+        if re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?\.local", name) and url not in urls:
+            urls.append(url)
+    return urls
+
+
 def connect_later(ssid, password):
     # On a single radio the hotspot goes down as soon as comitup switches;
     # give the "connecting" page a second to reach the phone first.
@@ -85,7 +115,9 @@ def connect_later(ssid, password):
 
 # --- admin password via the root helper --------------------------------------
 
-_password_set = False   # once set, it stays set until the next boot
+SHADOW = "/etc/shadow"          # only stat()ed here; the helper reads it
+_password_set = False   # the helper's last answer, valid while /etc/shadow is unchanged
+_password_stamp = None  # /etc/shadow as it was when the helper answered
 _first_setup = False    # password set through this portal: pages show "step 2 of 2"
 
 
@@ -108,14 +140,31 @@ def ask_helper(request_text):
     return reply.decode(errors="replace").strip()
 
 
+def shadow_stamp():
+    """Changes whenever /etc/shadow is rewritten (passwd, usermod, chpasswd)."""
+    try:
+        st = os.stat(SHADOW)
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
 def admin_password_set():
-    """True when nothing has to be set: password set, or no such account."""
-    global _password_set
-    if not _password_set:
+    """True when nothing has to be set: password set, or no such account.
+
+    Asking the helper starts a root process, too slow for every page. A "set"
+    answer is kept until /etc/shadow changes, so an account locked again
+    behind the portal's back (nexus-access-reset, usermod -p '*') gets the
+    password page again without a restart.
+    """
+    global _password_set, _password_stamp
+    stamp = shadow_stamp()
+    if not _password_set or stamp is None or stamp != _password_stamp:
         status = ask_helper("status\n")
         if status not in ("set", "unset", "absent"):
             raise HelperError(f"unexpected status {status!r}")
         _password_set = status != "unset"
+        _password_stamp = stamp
     return _password_set
 
 
@@ -213,7 +262,8 @@ def confirm():
     if gate() is not None:
         return redirect("/", code=303)
     ssid = request.args.get("ssid", "")
-    mode = str(comitup("get_info")["imode"])
+    info = comitup("get_info")
+    mode = str(info["imode"])
     log.info("confirm: %r (%s)", ssid, mode)
     return render_template(
         "confirm.html",
@@ -221,6 +271,7 @@ def confirm():
         ssid_encoded=urllib.parse.quote(ssid),
         encrypted=request.args.get("encrypted", "unencrypted"),
         mode=mode,
+        panel_urls=panel_urls(info),
     )
 
 
@@ -232,8 +283,21 @@ def connect():
     if not ssid:
         return redirect("/", code=303)
     log.info("connect: %r", ssid)
+    # Before comitup gets busy switching.
+    try:
+        info = comitup("get_info")
+    except dbus.exceptions.DBusException as e:
+        log.error("get_info failed: %s", e)
+        info = {}
     connect_later(ssid, request.form.get("password", ""))
-    return render_template("connect.html", ssid=ssid)
+    return render_template(
+        "connect.html",
+        ssid=ssid,
+        panel_urls=panel_urls(info),
+        panel_port=panel_port(),
+        hostname=socket.gethostname(),
+        apname=str(info.get("apname", "")),
+    )
 
 
 @app.route("/img/<path:path>")

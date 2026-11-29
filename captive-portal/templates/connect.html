@@ -17,14 +17,50 @@
   <div class="spinner" role="status" aria-label="Verbinde"></div>
   <p class="eyebrow">{% if first_setup %}Schritt 2 von 2 · WLAN{% else %}WLAN-Einrichtung{% endif %}</p>
   <h1>Verbinde mit „{{ ssid }}“ …</h1>
-  <p class="sub">Du kannst dieses Fenster jetzt schließen.</p>
+  <p class="sub">Das dauert etwa eine halbe Minute.</p>
+
+  {#
+    Gets: ssid, panel_urls (the panel's addresses on the new network, best
+    first; may be empty). The hotspot is gone in a second, so everything the
+    user needs afterwards has to be on this page.
+  #}
+  {% if panel_urls %}
+  <div class="card pad">
+    <p><strong>Danach erreichst du Nexus hier:</strong></p>
+    <p><a class="address" id="panel-link" href="{{ panel_urls[0] }}">{{ panel_urls[0][7:-1] }}</a></p>
+    <p id="forward">Verbinde dein Gerät wieder mit „{{ ssid }}“. Bleibt diese Seite
+       offen, geht es automatisch weiter. Sonst gib die Adresse im Browser ein.</p>
+    <p>Anmelden mit dem Benutzer <strong>tridex</strong> und deinem Nexus-Passwort.</p>
+  </div>
+  {% if panel_urls | length > 1 %}
+  <p class="hint">Klappt die Adresse nicht, oder sind mehrere Nexus im selben
+     Netzwerk? Dann nimm <a href="{{ panel_urls[1] }}">{{ panel_urls[1][7:-1] }}</a>
+     oder die IP-Adresse, die dein Router für „{{ hostname }}“ anzeigt{% if panel_port != 80 %}, mit :{{ panel_port }} dahinter{% endif %}.</p>
+  {% endif %}
+  {% endif %}
 
   <div class="card pad">
-    <p><strong>Hat es geklappt?</strong> Dann verschwindet das WLAN „Nexus-…“ gleich.
-       Nexus startet einmal neu und ist danach im gewählten Netzwerk.</p>
-    <p><strong>Falsches Passwort?</strong> Nach etwa einer Minute ist der Hotspot
-       wieder da. Verbinde dich erneut damit und versuche es noch einmal.</p>
+    <p><strong>Falsches WLAN-Passwort?</strong> Dann ist der Hotspot „{{ apname or 'Nexus-…' }}“
+       nach etwa einer Minute wieder da. Verbinde dich erneut damit und versuche es noch einmal.</p>
   </div>
 </main>
+{% if panel_urls %}
+<script>
+"use strict";
+// Forward to the panel once it answers. It does not from the hotspot (the
+// panel refuses hotspot clients), so this only fires when Nexus and this
+// device are both on the new network. An image, because a page from the
+// hotspot may not read anything else from another origin.
+const urls = {{ panel_urls | tojson }};
+function probe() {
+  for (const url of urls) {
+    const img = new Image();
+    img.onload = () => location.replace(url);
+    img.src = `${url}img/icon.svg?t=${Date.now()}`;
+  }
+}
+setTimeout(() => setInterval(probe, 3000), 5000);
+</script>
+{% endif %}
 </body>
 </html>

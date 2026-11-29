@@ -423,7 +423,12 @@ class Handler(BaseHTTPRequestHandler):
                 return "\nAutodarts neu gestartet.\n" if code == 0 else f"\nNeustart fehlgeschlagen: {out}\n"
             if not os.path.exists(AD_BINARY):
                 return self.send_body(409, "Autodarts ist nicht installiert.")
-            return self.run(["/bin/bash", "-c", '"$HOME/.local/bin/autodarts" update'],
+            # The updater looks for the user service the app can set up and has
+            # no user session to ask here; systemctl's complaint about that
+            # reads like a failed update, so drop that one line.
+            return self.run(["/bin/bash", "-o", "pipefail", "-c",
+                             '"$HOME/.local/bin/autodarts" update 2>&1 | '
+                             "sed -u '/Failed to connect to user scope bus/d'"],
                             software_popen_args(), f"autodarts update by {user}", DEFAULT_TIMEOUT,
                             after=restart_if_running)
 

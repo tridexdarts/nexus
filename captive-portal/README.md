@@ -30,13 +30,38 @@ boot
        │
        ├─ fails ──> hotspot comes back, user tries again
        │
-       └─ works ──> network saved in NetworkManager, board reboots once
-                    (bin/nexus-comitup-callback), comes up on the new network
+       └─ works ──> network saved in NetworkManager, board stays up and is
+                    on the new network; the portal's last page forwards to
+                    the panel
 ```
 
-The reboot is not needed for the Wi-Fi itself; comitup switches live. It is
-there so everything on the board starts clean on the new network. To drop it,
-remove `external_callback` from `etc/comitup.conf` and release.
+There is no reboot after setup: comitup switches live, the panel, terminal
+and SSH listen on every interface, and avahi and comitup republish the
+`.local` names when the address changes. So the board is reachable as soon
+as it has joined the network.
+
+## From the portal to the panel
+
+The board's address on the new network is not known while the hotspot is
+still up, and once it is known the phone is no longer connected. So the last
+portal page (`connect.html`) shows the panel's mDNS addresses and forwards to
+the first one that answers:
+
+| Address | Published by | |
+|---|---|---|
+| `http://<hostname>.local/`, i.e. `nexus.local` | avahi-daemon (a dependency of comitup) | shown large; with two boards on one network the second becomes `nexus-2.local` |
+| `http://nexus-<nnn>.local/` | comitup (`ap_name`) | unique per board, shown as the alternative |
+
+The addresses carry no port while `nexus-panel-port80.service` redirects
+port 80 to the panel (the portal checks `/run/nexus-panel-port80`); otherwise
+they end in `:8080`.
+
+The page loads the panel's icon from both every 3 s and goes there when one
+loads. That cannot happen early: the panel refuses hotspot clients. It works
+when the page stays open in a real browser and the phone rejoins the home
+Wi-Fi. A phone's captive-portal window closes with the hotspot instead, so the
+address is also on the page before (`confirm.html`) for the user to type.
+Networks that block mDNS need the IP address from the router.
 
 ## Admin password
 
@@ -75,9 +100,9 @@ Changing a known password: `passwd` in the web terminal.
 | slow blink (1 s / 1 s) | hotspot up, setup needed |
 | on | connected to Wi-Fi |
 | off | connecting, or comitup not running; also while the button is held |
-| fast blink | button held 10 s: release now to reset |
+| fast blink | button held 3 s: release now to reset |
 
-**Forgotten password:** hold the button until the LED blinks fast (10 s; also
+**Forgotten password:** hold the button until the LED blinks fast (3 s; also
 works when held while the board boots, it then takes longer), release.
 `nexus-access-reset.service` then locks `tridex` again (`*`), deletes its
 `~/.ssh/authorized_keys`, deletes every saved Wi-Fi network and reboots. The
@@ -94,13 +119,13 @@ Packaged as `nexus-captive-portal` (see [packaging/apt/](../packaging/apt/README
 
 | Path | Installed to | Purpose |
 |---|---|---|
-| `etc/comitup.conf` | `/usr/share/nexus/comitup.conf`, linked from `/etc/comitup.conf` | Hotspot name, password, callback |
+| `etc/comitup.conf` | `/usr/share/nexus/comitup.conf`, linked from `/etc/comitup.conf` | Hotspot name, password |
+| `etc/dns-hotspot.conf` | `/usr/share/nexus/dns-hotspot.conf`, linked from `/usr/share/comitup/dns/dns-hotspot.conf` | The hotspot's DNS and DHCP (dnsmasq): every name is the portal, every other question is answered "no such record" at once |
 | `templates/` | `/usr/share/nexus/comitup-templates/` | Portal pages (German) and CSS |
 | `lib/nexus-portal` | `/usr/lib/nexus-captive-portal/` | Portal web app (Flask), unprivileged |
 | `lib/nexus-initpw` | `/usr/lib/nexus-captive-portal/` | Root helper: first password of `tridex` only |
 | `lib/nexus-wifi-button` | `/usr/lib/nexus-captive-portal/` | Wi-Fi LED and reset button |
 | `bin/nexus-access-reset` | `/usr/sbin/` | Lock `tridex`, delete its SSH keys and saved Wi-Fi, reboot |
-| `bin/nexus-comitup-callback` | `/usr/sbin/` | Reboots once after provisioning via the portal |
 | `systemd/comitup-web.service.d/nexus-portal.conf` | `/usr/lib/systemd/system/…` | comitup-web runs `nexus-portal` as user `nexus-portal` |
 | `systemd/nexus-initpw.socket`, `nexus-initpw@.service` | `/usr/lib/systemd/system/` | Helper socket (group `nexus-portal`), one root instance per request |
 | `systemd/nexus-wifi-button.service` | `/usr/lib/systemd/system/` | Enabled; GPIO pins in `Environment=` |
@@ -139,8 +164,8 @@ and wording freely; keep the contract with the app:
 | `password.html` | `user`, `error` (message or none), `min_length` | `POST password` with `password` and `password2` |
 | all pages | `first_setup`: password set through the portal since it started, so the Wi-Fi pages are step 2 of 2 | — |
 | `index.html` | `points`: list of `ssid`, `ssid_encoded`, `security`, `strength` (%) | links to `confirm?ssid=<ssid_encoded>&encrypted=<security>` |
-| `confirm.html` | `ssid`, `ssid_encoded`, `encrypted`, `mode` (`single`/`router`) | `POST connect` with `ssid` (URL-encoded) and `password` |
-| `connect.html` | `ssid` | — |
+| `confirm.html` | `ssid`, `ssid_encoded`, `encrypted`, `mode` (`single`/`router`), `panel_urls` | `POST connect` with `ssid` (URL-encoded) and `password` |
+| `connect.html` | `ssid`, `panel_urls` (panel addresses, best first), `panel_port`, `hostname`, `apname` | — |
 
 Static files go under `templates/css/`, `templates/js/` and
 `templates/images/`, served as `/css/…`, `/js/…` and `/img/…`.
@@ -169,8 +194,9 @@ upstream changed that API, `lib/nexus-portal` needs adjusting.
   DNS fails and the portal does not pop up.
 - **DietPi.** The board runs DietPi, which normally owns networking through
   ifupdown and `dietpi-config`. The package hands wlan0 to NetworkManager and
-  leaves eth0 with ifupdown. Do not use the network settings in `dietpi-config`
-  afterwards: it rewrites `/etc/network/interfaces`, re-adds the wlan0 stanza,
+  does not touch eth0 (ifupdown where `/etc/network/interfaces` names it; on the
+  Nexus image it has no entry there and NetworkManager runs it too). Do not use
+  the network settings in `dietpi-config` afterwards: it rewrites `/etc/network/interfaces`, re-adds the wlan0 stanza,
   and comitup loses the radio. Re-install the package (`sudo apt install --reinstall nexus-captive-portal`) if that happened.
 - **Open hotspot.** Anyone nearby can provision an unconfigured board, and
   whoever is first also sets the admin password. Set `ap_password` if that
@@ -182,7 +208,6 @@ upstream changed that API, `lib/nexus-portal` needs adjusting.
 journalctl -u comitup -u comitup-web -f     # comitup and the portal
 journalctl -u 'nexus-initpw@*'              # password helper
 journalctl -u nexus-wifi-button -t nexus-access-reset   # button, LED, reset
-journalctl -t nexus-comitup                 # the reboot callback
 comitup-cli                                 # state, saved networks, delete them
 nmcli connection show                       # what NetworkManager has saved
 ```
@@ -190,4 +215,5 @@ nmcli connection show                       # what NetworkManager has saved
 For detail in `/var/log/comitup.log`, set `verbose: 1` in `/usr/share/nexus/comitup.conf` on the board and `systemctl restart comitup` (the next package upgrade resets it).
 To force the hotspot again, delete the saved Wi-Fi with `comitup-cli` (or
 `nmcli connection delete <name>`) and reboot — or use the reset button, which
-also locks `tridex`. To test the password step on a board: `sudo usermod -p '*' tridex`.
+also locks `tridex`. To test the password step on a board: `sudo usermod -p '*' tridex`;
+the portal notices the change with the next page.

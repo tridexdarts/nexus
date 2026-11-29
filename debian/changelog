@@ -1,3 +1,44 @@
+nexus (0.2.1) UNRELEASED; urgency=medium
+
+  * nexus-captive-portal: the last portal page shows where the panel is
+    (http://nexus.local/ and the per-board nexus-<nnn>.local) and
+    forwards there once the board is on the Wi-Fi.
+  * nexus-captive-portal: no reboot after the Wi-Fi setup; the board is
+    reachable as soon as it has joined the network (nexus-comitup-callback
+    removed).
+  * nexus-captive-portal: the Wi-Fi reset button resets after 3 s instead
+    of 10 s.
+  * nexus-captive-portal: the hotspot's DNS answers every question itself
+    (own dns-hotspot.conf, comitup's is diverted). Lookups for IPv6
+    addresses were forwarded to servers a board without internet cannot
+    reach, so phones and laptops waited seconds for every name and the
+    portal opened late or not at all.
+  * nexus-captive-portal: the portal asks for the admin password again as
+    soon as the account is locked, not only after its next restart.
+  * nexus-web-panel, nexus-captive-portal: reboot without asking
+    systemd-logind, which DietPi masks; the restart button no longer shows
+    two error lines before the board restarts. Boards that already have
+    /etc/nexus/actions.json keep their old command.
+  * nexus-web-panel: a package upgrade no longer stops Autodarts. Until now
+    every upgrade, also the automatic ones, stopped nexus-autodarts and
+    left it off until the next reboot.
+  * nexus-web-panel: the Autodarts update no longer shows systemctl's
+    "Failed to connect to user scope bus" line, which looked like an error.
+  * nexus-web-panel: also reachable on port 80, so http://nexus.local/
+    works without a port (nexus-panel-port80.service, an nftables
+    redirect to 8080 that leaves hotspot clients to the setup portal).
+  * nexus-web-panel: the Autodarts card links to Autodarts' own page
+    (port 3180) while it runs.
+  * nexus-web-panel: the login page names the user tridex and the password
+    from the setup; the terminal link explains how to become root.
+  * nexus-web-terminal: fix the terminal staying empty. It ran "login",
+    whose vhangup() (util-linux, trixie) cut ttyd off its terminal in most
+    sessions; it now runs "su -l tridex", and ttyd runs as the new
+    unprivileged user nexus-terminal instead of root.
+  * nexus-web-terminal: depend on sudo, the admin account's way to root.
+
+ -- Carsten Wesp <carsten.wesp@online.de>  Sun, 29 Nov 2026 12:00:00 +0100
+
 nexus (0.2.0) trixie; urgency=medium
 
   * nexus-captive-portal: own setup portal (nexus-portal) in place of

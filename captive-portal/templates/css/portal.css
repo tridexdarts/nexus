@@ -146,6 +146,33 @@ input {
   width: 100%;
 }
 input:focus { outline: 2px solid var(--brand); outline-offset: -1px; border-color: transparent; }
+/* "Passwort anzeigen" under a password field. */
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: .9rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  accent-color: var(--brand);
+}
+/* A value shown for information (the fixed user name): not clickable, not focusable. */
+input.fixed {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
 
 /* Buttons: the website's angled CTA — bold uppercase, right edge cut on the slant of the logo. */
 button, .button {
@@ -198,9 +225,33 @@ details[open] summary { margin-bottom: 12px; }
   border-radius: 50%;
   animation: spin .9s linear infinite;
 }
+/* Loading screen over the whole page while a form is being sent. */
+.loading {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  padding: 24px;
+  background: var(--background);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.loading[hidden] { display: none; }
+.loading .sub { margin: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 
 /* Error message above a form. */
 .card.error { border-color: var(--brand); }
 .card.error p { color: var(--foreground); }
+
+/* Where to find the panel after setup: the address, large enough to copy down. */
+.address {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}

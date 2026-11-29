@@ -1,0 +1,19 @@
+# Loaded by nexus-panel-port80.service: the panel (port 8080) also answers on
+# port 80, so http://nexus.local/ works without a port.
+#
+# Not for clients of the setup hotspot (comitup, 10.41.0.0/24): their port 80
+# is the captive portal, which binds it while the hotspot is up. Everybody
+# else (home Wi-Fi, Ethernet) gets the panel, hotspot up or not.
+#
+# Own table, replaced as a whole on every load; comitup keeps its rules in
+# chains of its own and never flushes the ruleset.
+
+table ip nexus_panel
+delete table ip nexus_panel
+
+table ip nexus_panel {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        ip saddr != 10.41.0.0/24 tcp dport 80 redirect to :8080
+    }
+}

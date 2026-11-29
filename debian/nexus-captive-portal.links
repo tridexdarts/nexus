@@ -1,1 +1,2 @@
 usr/share/nexus/comitup.conf etc/comitup.conf
+usr/share/nexus/dns-hotspot.conf usr/share/comitup/dns/dns-hotspot.conf

@@ -3,6 +3,9 @@ web-panel/nexus-panel.service usr/lib/systemd/system
 # Not enabled on install: the panel's Autodarts card does that.
 web-panel/nexus-autodarts.service usr/lib/systemd/system
 web-panel/actions.json usr/share/nexus-panel
+# The panel on port 80 (http://nexus.local/): an nftables redirect to 8080.
+web-panel/nexus-panel-port80.service usr/lib/systemd/system
+web-panel/port80.nft usr/share/nexus-panel
 web-panel/static/index.html usr/share/nexus-panel/static
 web-panel/static/css/panel.css usr/share/nexus-panel/static/css
 # Same look as the captive portal: its stylesheet, font and logo.

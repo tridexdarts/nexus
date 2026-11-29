@@ -21,16 +21,18 @@
   </p>
 
   {#
-    comitup passes: ssid, ssid_encoded, encrypted ("encrypted"/"unencrypted"),
-    mode ("single" = one radio, hotspot goes down; "router" = two radios).
+    Gets: ssid, ssid_encoded, encrypted ("encrypted"/"unencrypted"),
+    mode ("single" = one radio, hotspot goes down; "router" = two radios),
+    panel_urls (the panel's addresses on the new network, best first).
     The form must POST `ssid` (URL-encoded) and `password` to /connect.
   #}
   <div class="card pad">
-    <form action="connect" method="POST">
+    <form action="connect" method="POST" data-loading>
       <input type="hidden" name="ssid" value="{{ ssid_encoded }}">
       {% if encrypted == 'encrypted' %}
         <label for="password">Passwort</label>
-        <input id="password" type="password" name="password" minlength="8" autocomplete="off" autofocus>
+        <input id="password" type="password" name="password" minlength="8" autocomplete="off" autofocus data-password>
+        <label class="check"><input type="checkbox" data-show-password> Passwort anzeigen</label>
       {% else %}
         <input type="hidden" name="password" value="">
       {% endif %}
@@ -41,8 +43,9 @@
   <p class="hint">
     {% if mode == 'single' %}
       Nexus beendet jetzt diesen Hotspot und verbindet sich mit „{{ ssid }}“.
-      Klappt das, startet Nexus einmal neu und ist danach im WLAN.
+      Klappt das, ist Nexus nach etwa einer halben Minute im WLAN.
       Klappt es nicht, erscheint der Hotspot nach etwa einer Minute wieder.
+      {% if panel_urls %}Danach erreichst du Nexus unter <strong>{{ panel_urls[0][7:-1] }}</strong>.{% endif %}
     {% else %}
       Der Hotspot bleibt bestehen. Klappt die Verbindung nicht, ist diese Seite gleich wieder erreichbar.
     {% endif %}
@@ -50,5 +53,27 @@
 
   <a class="button secondary" href="/">Zurück zur Liste</a>
 </main>
+<div class="loading" id="loading" role="status" hidden>
+  <div class="spinner" aria-hidden="true"></div>
+  <h1>Verbinde mit „{{ ssid }}“ …</h1>
+  <p class="sub">Einen Moment bitte.</p>
+</div>
+<script>
+"use strict";
+// "Passwort anzeigen": switches the password fields of its form to plain text.
+for (const box of document.querySelectorAll("[data-show-password]")) {
+  box.addEventListener("change", () => {
+    for (const field of box.form.querySelectorAll("[data-password]")) {
+      field.type = box.checked ? "text" : "password";
+    }
+  });
+}
+// Loading screen from submit until the next page arrives.
+for (const form of document.querySelectorAll("form[data-loading]")) {
+  form.addEventListener("submit", () => { document.getElementById("loading").hidden = false; });
+}
+// Back from the next page (page cache): the screen must not still cover the form.
+window.addEventListener("pageshow", () => { document.getElementById("loading").hidden = true; });
+</script>
 </body>
 </html>

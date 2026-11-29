@@ -2,7 +2,7 @@
 
 For users who have never seen a terminal. Open
 
-    http://<board-ip>:8080/
+    http://nexus.local/        (or http://<board-ip>/, or either with :8080)
 
 log in with the admin account (`tridex`) and its password, and either
 
@@ -62,6 +62,7 @@ system unit running `autodarts run` as `nexus-software`.
 | App's own user service found (`~/.config/systemd/user/autodarts.service`) | Remove it, or Autodarts would run twice |
 | Installed, no autostart | Automatisch starten (`enable --now`) · Nur jetzt starten (`start`, until reboot) |
 | Autostart on | Neu starten · Stoppen · Autostart aus |
+| Running | Autodarts öffnen: link to Autodarts' own page (Board Manager) on port 3180 |
 | Always when installed | Aktualisieren (`autodarts update` as the user, then restart if running) · log |
 
 Why a system unit and not the app's user unit: it starts at boot without a
@@ -91,7 +92,7 @@ the next page load, no restart needed.
     "id": "reboot",
     "title": "Nexus neu starten",
     "description": "Hilft, wenn etwas hängt. Dauert etwa eine Minute.",
-    "command": "echo 'Nexus startet jetzt neu. …'; systemctl --no-block reboot",
+    "command": "echo 'Nexus startet jetzt neu. …'; systemctl --no-block start reboot.target",
     "confirm": "Nexus jetzt neu starten? Autodarts ist dabei kurz nicht erreichbar."
   },
   {
@@ -132,6 +133,7 @@ sudo apt install nexus-web-panel        # or "nexus" for everything
 | `static/` + the captive portal's stylesheet, font and logo | `/usr/share/nexus-panel/static/` |
 | `actions.json` | `/usr/share/nexus-panel/`, copied to `/etc/nexus/actions.json` if that is missing — never overwritten afterwards |
 | `nexus-panel.service` | `/usr/lib/systemd/system/` (enabled and started on install) |
+| `nexus-panel-port80.service`, `port80.nft` | `/usr/lib/systemd/system/` (enabled and started on install), `/usr/share/nexus-panel/` |
 | `nexus-autodarts.service` | `/usr/lib/systemd/system/` (not enabled: the Autodarts card does that) |
 
 The package also creates the user `nexus-software` (sysusers) and its home
@@ -148,7 +150,15 @@ Python standard library only.
   the `--headless` in the copied line.
 - **Not reachable from the setup hotspot** (10.41.0.0/24 denied, as for the
   terminal).
-- **Port 8080**, because comitup's portal holds port 80 while the hotspot is up.
+- **Port 8080, and port 80 through a redirect.** The panel listens on 8080,
+  because the setup portal binds port 80 while the hotspot is up.
+  `nexus-panel-port80.service` loads one nftables rule
+  ([port80.nft](port80.nft)) that redirects port 80 to 8080 for everybody
+  except hotspot clients, so `http://nexus.local/` works. If the kernel
+  cannot do it the unit fails and the panel stays on 8080 only
+  (`systemctl status nexus-panel-port80`). A web server installed on port 80
+  later is not reachable from outside while the redirect is loaded: disable
+  the unit then. Autodarts does not use port 80; its own page is on 3180.
 - **One command at a time.** A second click while one runs gets a message
   instead of a second `apt` fighting over the lock. Closing the tab does not
   stop a running action.

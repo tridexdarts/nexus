@@ -1,0 +1,20 @@
+# Makes the panel reachable on port 80 (http://nexus.local/) by redirecting
+# it to the panel's port 8080 in the kernel; see port80.nft for who gets it.
+#
+# /run/nexus-panel-port80 exists exactly while the redirect is loaded: the
+# setup portal looks for it to decide which address to show (with or without
+# :8080). If the kernel cannot do the redirect, this unit fails, the directory
+# is gone and everything keeps working on port 8080.
+[Unit]
+Description=Nexus panel on port 80 (redirect to 8080)
+Documentation=file:///usr/share/nexus-panel/port80.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=nexus-panel-port80
+ExecStart=/usr/sbin/nft -f /usr/share/nexus-panel/port80.nft
+ExecStop=/usr/sbin/nft delete table ip nexus_panel
+
+[Install]
+WantedBy=multi-user.target

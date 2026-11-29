@@ -6,6 +6,9 @@ case "$1" in
         # Our /etc/comitup.conf link is gone by now; give comitup its own file back.
         dpkg-divert --package nexus-captive-portal --remove --rename \
             --divert /etc/comitup.conf.distrib /etc/comitup.conf >/dev/null
+        dpkg-divert --package nexus-captive-portal --remove --rename \
+            --divert /usr/share/comitup/dns/dns-hotspot.conf.distrib \
+            /usr/share/comitup/dns/dns-hotspot.conf >/dev/null
         rm -rf /var/lib/nexus-captive-portal
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload || true

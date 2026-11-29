@@ -148,7 +148,9 @@ moves on to the real release with the next `apt upgrade`.
   package installs `/etc/comitup.conf` as a link to
   `/usr/share/nexus/comitup.conf`. Config changes go through a release;
   edits on the board are overwritten. Removing the package restores comitup's
-  own file.
+  own file. The same goes for the hotspot's dnsmasq configuration,
+  `/usr/share/comitup/dns/dns-hotspot.conf` (comitup's copy becomes
+  `dns-hotspot.conf.distrib`).
 - **comitup-web**: a packaged drop-in
   (`/usr/lib/systemd/system/comitup-web.service.d/nexus-portal.conf`) makes
   it run the Nexus portal as the system user `nexus-portal` (created via
