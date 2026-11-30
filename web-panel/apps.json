@@ -11,7 +11,7 @@
     "user_unit": "autodarts.service",
     "install_note": "Autodarts darf nicht vorinstalliert ausgeliefert werden, deshalb installierst du es einmal selbst.",
     "install_url": "https://autodarts.com/downloads",
-    "install_text": "die Headless-Version, ganz unten auf der Seite",
+    "install_text": "ganz unten bei „Terminal Install“ zuerst „Headless“ antippen",
     "recommended": true
   }
 ]
